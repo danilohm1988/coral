@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -13,9 +14,12 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _userCtrl = TextEditingController();
   final TextEditingController _passwordCtrl = TextEditingController();
+
   bool _isLoading = false;
   bool _rememberMe = false;
   bool _obscurePassword = true;
+
+  final supabase = Supabase.instance.client;
 
   @override
   void initState() {
@@ -25,63 +29,181 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _cargarUsuarioGuardado() async {
     final prefs = await SharedPreferences.getInstance();
+
     if (!mounted) return;
-    final usuarioGuardado = prefs.getString('usuario_guardado');
-    if (usuarioGuardado != null && usuarioGuardado.isNotEmpty) {
+
+    final guardado = prefs.getString('usuario_guardado');
+
+    if (guardado != null && guardado.isNotEmpty) {
       setState(() {
-        _userCtrl.text = usuarioGuardado;
+        _userCtrl.text = guardado;
         _rememberMe = true;
       });
     }
   }
 
   Future<void> _iniciarSesion() async {
-    final inputText = _userCtrl.text.trim().toLowerCase().replaceAll(' ', '');
-    final password = _passwordCtrl.text.trim();
+    final input = _userCtrl.text.trim();
+    final password = _passwordCtrl.text;
 
-    if (inputText.isEmpty || password.isEmpty) {
-      _mostrarMensaje('Por favor, completa todos los campos.', esError: true);
+    if (input.isEmpty || password.isEmpty) {
+      _mostrarMensaje(
+        'Completa tu usuario o correo y contraseña.',
+        esError: true,
+      );
       return;
     }
 
     setState(() => _isLoading = true);
 
-    // LLAVE MAESTRA: Si escribes un @, usa tu correo real de administrador.
-    // Si no, asume que es un joven y le agrega el correo oculto.
-    final emailParaSupabase = inputText.contains('@')
-        ? inputText
-        : '$inputText@coral.app';
-
     try {
-      await Supabase.instance.client.auth.signInWithPassword(
-        email: emailParaSupabase,
-        password: password,
-      );
-      if (!mounted) return;
+      if (input.contains('@')) {
+        // Inicio de sesión con correo electrónico.
+        await supabase.auth.signInWithPassword(
+          email: input.toLowerCase(),
+          password: password,
+        );
+      } else {
+        // Inicio de sesión con nombre de usuario.
+        final response = await supabase.functions.invoke(
+          'login-username',
+          body: {'username': input.toLowerCase(), 'password': password},
+        );
 
+        if (response.status != 200) {
+          throw Exception('Credenciales incorrectas');
+        }
+
+        final data = response.data;
+
+        if (data is! Map || data['session'] == null) {
+          throw Exception('No se recibió una sesión válida');
+        }
+
+        final session = data['session'];
+        final refreshToken = session['refresh_token'];
+
+        if (refreshToken == null || refreshToken.toString().isEmpty) {
+          throw Exception('No se recibió el token de sesión');
+        }
+
+        // Guardar la sesión en Supabase Flutter.
+        await supabase.auth.setSession(refreshToken.toString());
+      }
+
+      // Recordar el identificador si el usuario lo solicita.
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
+
       if (_rememberMe) {
-        await prefs.setString('usuario_guardado', inputText);
+        await prefs.setString('usuario_guardado', input);
       } else {
         await prefs.remove('usuario_guardado');
       }
 
       if (!mounted) return;
+
       context.go('/cuestionario');
     } catch (e) {
       if (!mounted) return;
+
       _mostrarMensaje(
-        'Usuario/Correo o contraseña incorrectos.',
+        'Usuario, correo o contraseña incorrectos. Verifica tus datos.',
         esError: true,
       );
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  Future<void> _recuperarPassword() async {
+    String emailIngresado = '';
+
+    final email = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Recuperar contraseña'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Escribe el correo electrónico asociado a tu cuenta '
+                'para recibir un enlace de recuperación.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                keyboardType: TextInputType.emailAddress,
+                onChanged: (value) {
+                  emailIngresado = value;
+                },
+                decoration: const InputDecoration(
+                  labelText: 'Correo electrónico',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, emailIngresado.trim());
+              },
+              child: const Text('Enviar'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (email == null || email.isEmpty) return;
+
+    if (!email.contains('@') || !email.contains('.')) {
+      _mostrarMensaje('Escribe un correo válido.', esError: true);
+      return;
+    }
+
+    try {
+      final redirectUrl = kIsWeb
+          ? '${Uri.base.origin}/#/reset-password'
+          : 'io.supabase.coral://login-callback';
+
+      await supabase.auth.resetPasswordForEmail(
+        email.toLowerCase(),
+        redirectTo: redirectUrl,
+      );
+
+      if (!mounted) return;
+
+      _mostrarMensaje(
+        'Si el correo está registrado, recibirás un enlace para recuperar tu contraseña.',
+        esError: false,
+      );
+    } on AuthException catch (e) {
+      if (!mounted) return;
+
+      _mostrarMensaje(
+        'No se pudo enviar el correo: ${e.message}',
+        esError: true,
+      );
+    } catch (e, stackTrace) {
+      debugPrint('ERROR AL RECUPERAR CONTRASEÑA: $e');
+      debugPrint('DETALLES: $stackTrace');
+
+      if (!mounted) return;
+
+      _mostrarMensaje('Error: $e', esError: true);
     }
   }
 
   void _mostrarMensaje(String mensaje, {required bool esError}) {
     if (!mounted) return;
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(mensaje, style: const TextStyle(color: Colors.white)),
@@ -114,14 +236,12 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 24.0,
-              vertical: 40.0,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 const SizedBox(height: 20),
+
                 const Text(
                   'Iniciar Sesión',
                   style: TextStyle(
@@ -130,11 +250,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     color: Color(0xFF1A1A24),
                   ),
                 ),
+
                 const SizedBox(height: 12),
+
                 const Text(
                   'Ingresa tu usuario o correo para entrar',
                   style: TextStyle(fontSize: 14, color: Colors.black54),
                 ),
+
                 const SizedBox(height: 40),
 
                 Container(
@@ -144,8 +267,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   child: TextField(
                     controller: _userCtrl,
+                    keyboardType: TextInputType.emailAddress,
                     decoration: InputDecoration(
-                      hintText: 'Usuario único o Correo',
+                      hintText: 'Usuario único o correo electrónico',
                       hintStyle: TextStyle(
                         color: Colors.grey.shade400,
                         fontSize: 14,
@@ -155,9 +279,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         vertical: 18,
                       ),
                       border: InputBorder.none,
+                      prefixIcon: const Icon(
+                        Icons.person_outline,
+                        color: Colors.grey,
+                      ),
                     ),
                   ),
                 ),
+
                 const SizedBox(height: 16),
 
                 Container(
@@ -169,7 +298,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _passwordCtrl,
                     obscureText: _obscurePassword,
                     decoration: InputDecoration(
-                      hintText: '********',
+                      hintText: 'Contraseña',
                       hintStyle: TextStyle(
                         color: Colors.grey.shade400,
                         fontSize: 14,
@@ -179,21 +308,32 @@ class _LoginScreenState extends State<LoginScreen> {
                         vertical: 18,
                       ),
                       border: InputBorder.none,
+                      prefixIcon: const Icon(
+                        Icons.lock_outline,
+                        color: Colors.grey,
+                      ),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscurePassword
                               ? Icons.visibility_off_outlined
                               : Icons.visibility_outlined,
                           color: Colors.grey.shade400,
-                          size: 20,
                         ),
-                        onPressed: () => setState(
-                          () => _obscurePassword = !_obscurePassword,
-                        ),
+                        onPressed: () {
+                          setState(() {
+                            _obscurePassword = !_obscurePassword;
+                          });
+                        },
                       ),
                     ),
+                    onSubmitted: (_) {
+                      if (!_isLoading) {
+                        _iniciarSesion();
+                      }
+                    },
                   ),
                 ),
+
                 const SizedBox(height: 16),
 
                 Row(
@@ -206,8 +346,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           width: 24,
                           child: Checkbox(
                             value: _rememberMe,
-                            onChanged: (val) =>
-                                setState(() => _rememberMe = val!),
+                            onChanged: (value) {
+                              setState(() {
+                                _rememberMe = value ?? false;
+                              });
+                            },
                             activeColor: const Color(0xFF2E65F3),
                           ),
                         ),
@@ -218,11 +361,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ],
                     ),
+
                     TextButton(
-                      onPressed: () => _mostrarMensaje(
-                        'Habla con tu líder de jóvenes para restablecer tu contraseña.',
-                        esError: false,
-                      ),
+                      onPressed: _isLoading ? null : _recuperarPassword,
                       style: TextButton.styleFrom(
                         padding: EdgeInsets.zero,
                         minimumSize: Size.zero,
@@ -238,6 +379,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
+
                 const SizedBox(height: 32),
 
                 SizedBox(
@@ -271,13 +413,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                   ),
                 ),
+
                 const SizedBox(height: 32),
 
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     const Text(
-                      "¿No tienes una cuenta? ",
+                      '¿No tienes una cuenta? ',
                       style: TextStyle(color: Colors.black54, fontSize: 14),
                     ),
                     TextButton(
