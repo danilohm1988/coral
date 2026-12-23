@@ -38,6 +38,12 @@ dependencies:
   supabase_flutter: ^2.18.3
   shared_preferences: ^2.5.5
   app_links: ^6.4.1
+  url_launcher: ^6.3.2
+  image_picker: ^1.2.2
+  file_picker: ^11.0.3
+  pdf: ^3.11.3
+  printing: ^5.14.2
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:
@@ -49,6 +55,10 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^5.0.0
+
+dependency_overrides:
+  # image 4.11.0 calls ZLibDecoder.decodeLazy, added in archive 4.4.0.
+  archive: ^4.4.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

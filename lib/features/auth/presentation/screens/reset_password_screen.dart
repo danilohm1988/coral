@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,22 +30,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   Future<void> _prepareRecoverySession() async {
     try {
-      // En web, procesamos el código desde la URL.
-      // En Android, main.dart ya procesa el enlace mediante app_links.
-      if (kIsWeb) {
-        final uri = Uri.base;
-        final code = uri.queryParameters['code'];
-
-        if (code != null && code.isNotEmpty) {
-          debugPrint('Código de recuperación web detectado.');
-
-          await _supabase.auth.getSessionFromUrl(uri);
-
-          debugPrint('Código de recuperación web procesado.');
-        }
-      }
-
-      // En Android comprobamos la sesión establecida por main.dart.
+      // supabase_flutter procesa el enlace de recuperación al abrir la app.
       if (_supabase.auth.currentSession == null) {
         throw Exception(
           'No se pudo establecer la sesión de recuperación. '

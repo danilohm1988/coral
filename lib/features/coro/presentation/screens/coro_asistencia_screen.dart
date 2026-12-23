@@ -1,0 +1,299 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class CoroAsistenciaScreen extends StatefulWidget {
+  final String organizacionId;
+  final String ensayoId;
+
+  const CoroAsistenciaScreen({
+    super.key,
+    required this.organizacionId,
+    required this.ensayoId,
+  });
+
+  @override
+  State<CoroAsistenciaScreen> createState() => _CoroAsistenciaScreenState();
+}
+
+class _CoroAsistenciaScreenState extends State<CoroAsistenciaScreen> {
+  final _supabase = Supabase.instance.client;
+  bool _cargando = true;
+  bool _puedeGestionar = false;
+  bool _guardando = false;
+  String? _error;
+  String _tituloEnsayo = 'Asistencia del ensayo';
+  List<Map<String, dynamic>> _miembros = [];
+
+  static const _estados = ['sin marcar', 'presente', 'ausente', 'justificado'];
+  static const _nombres = {
+    'sin marcar': 'Sin marcar',
+    'presente': 'Presente',
+    'ausente': 'Ausente',
+    'justificado': 'Justificado',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    setState(() {
+      _cargando = true;
+      _error = null;
+    });
+    try {
+      final permiso = await _supabase.rpc(
+        'coral_puede_gestionar_modulo',
+        params: {'p_organizacion_id': widget.organizacionId, 'p_modulo': 'coro'},
+      );
+      final ensayo = await _supabase
+          .from('coro_ensayos')
+          .select('titulo')
+          .eq('id', widget.ensayoId)
+          .eq('organizacion_id', widget.organizacionId)
+          .single();
+      final membersResponse = await _supabase
+          .from('organizacion_miembros')
+          .select('id, usuario_id')
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('estado', 'activo');
+      final members = List<Map<String, dynamic>>.from(membersResponse);
+      final memberIds = members.map((m) => m['id'].toString()).toList();
+      final userIds = members.map((m) => m['usuario_id'].toString()).toList();
+      final attendanceResponse = memberIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await _supabase
+              .from('coro_asistencias')
+              .select('organizacion_miembro_id, estado')
+              .eq('ensayo_id', widget.ensayoId)
+              .eq('organizacion_id', widget.organizacionId);
+      final profilesResponse = userIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await _supabase
+              .from('perfiles_miembros')
+              .select('usuario_id, nombre_completo, foto_path')
+              .inFilter('usuario_id', userIds);
+      final attendance = {
+        for (final row in attendanceResponse)
+          row['organizacion_miembro_id'].toString(): row['estado'].toString(),
+      };
+      final profiles = {
+        for (final row in profilesResponse)
+          row['usuario_id'].toString(): row,
+      };
+      final result = <Map<String, dynamic>>[];
+      for (final member in members) {
+        final profile = profiles[member['usuario_id'].toString()];
+        String? imageUrl;
+        final path = profile?['foto_path']?.toString();
+        if (path != null && path.isNotEmpty) {
+          try {
+            imageUrl = await _supabase.storage
+                .from('coral_fotos_miembros')
+                .createSignedUrl(path, 3600);
+          } catch (_) {
+            imageUrl = null;
+          }
+        }
+        result.add({
+          'id': member['id'].toString(),
+          'nombre': profile?['nombre_completo'] ?? 'Integrante',
+          'foto_url': imageUrl,
+          'estado': attendance[member['id'].toString()] ?? 'sin marcar',
+        });
+      }
+      result.sort(
+        (a, b) => (a['nombre'] as String).compareTo(b['nombre'] as String),
+      );
+      if (!mounted) return;
+      setState(() {
+        _puedeGestionar = permiso as bool;
+        _tituloEnsayo = ensayo['titulo'].toString();
+        _miembros = result;
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _cargando = false;
+      });
+    }
+  }
+
+  Future<void> _guardar(String miembroId, String estado) async {
+    if (!_puedeGestionar) return;
+    setState(() => _guardando = true);
+    try {
+      if (estado == 'sin marcar') {
+        await _supabase
+            .from('coro_asistencias')
+            .delete()
+            .eq('ensayo_id', widget.ensayoId)
+            .eq('organizacion_miembro_id', miembroId);
+      } else {
+        await _supabase.from('coro_asistencias').upsert({
+          'organizacion_id': widget.organizacionId,
+          'ensayo_id': widget.ensayoId,
+          'organizacion_miembro_id': miembroId,
+          'estado': estado,
+          'origen': 'manual',
+          'marcado_por': _supabase.auth.currentUser?.id,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'ensayo_id,organizacion_miembro_id');
+      }
+      if (!mounted) return;
+      setState(() {
+        final index = _miembros.indexWhere((m) => m['id'] == miembroId);
+        if (index >= 0) _miembros[index]['estado'] = estado;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar la asistencia: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  int _contar(String estado) =>
+      _miembros.where((m) => m['estado'] == estado).length;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: Text(_tituloEnsayo),
+          actions: [
+            IconButton(
+              tooltip: 'Actualizar',
+              onPressed: _cargando ? null : _cargar,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: _cargando
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error!, textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _cargar,
+                            child: const Text('Reintentar'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : !_puedeGestionar
+                    ? const Center(
+                        child: Text('La lista de asistencia la gestiona un líder.'),
+                      )
+                    : Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                            child: Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceAround,
+                                  spacing: 14,
+                                  runSpacing: 12,
+                                  children: [
+                                    _resumen('Presentes', _contar('presente')),
+                                    _resumen('Ausentes', _contar('ausente')),
+                                    _resumen('Justificados', _contar('justificado')),
+                                    _resumen('Pendientes', _contar('sin marcar')),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: _miembros.isEmpty
+                                ? const Center(
+                                    child: Text('No hay miembros activos.'),
+                                  )
+                                : ListView.builder(
+                                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                                    itemCount: _miembros.length,
+                                    itemBuilder: (context, index) {
+                                      final member = _miembros[index];
+                                      final estado = member['estado'] as String;
+                                      return Card(
+                                        child: ListTile(
+                                          leading: CircleAvatar(
+                                            backgroundImage:
+                                                member['foto_url'] == null
+                                                    ? null
+                                                    : NetworkImage(
+                                                        member['foto_url'] as String,
+                                                      ),
+                                            child: member['foto_url'] != null
+                                                ? null
+                                                : Text(
+                                                    (member['nombre'] as String)
+                                                            .isEmpty
+                                                        ? '?'
+                                                        : (member['nombre'] as String)
+                                                            .substring(0, 1)
+                                                            .toUpperCase(),
+                                                  ),
+                                          ),
+                                          title: Text(member['nombre'] as String),
+                                          subtitle: DropdownButton<String>(
+                                            value: estado,
+                                            isExpanded: true,
+                                            underline: const SizedBox.shrink(),
+                                            items: _estados
+                                                .map(
+                                                  (value) => DropdownMenuItem(
+                                                    value: value,
+                                                    child: Text(_nombres[value]!),
+                                                  ),
+                                                )
+                                                .toList(),
+                                            onChanged: _guardando
+                                                ? null
+                                                : (value) {
+                                                    if (value != null) {
+                                                      if (value == 'sin marcar') {
+                                                        _guardar(
+                                                          member['id'] as String,
+                                                          value,
+                                                        );
+                                                      } else {
+                                                        _guardar(
+                                                          member['id'] as String,
+                                                          value,
+                                                        );
+                                                      }
+                                                    }
+                                                  },
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
+                      ),
+      );
+
+  Widget _resumen(String titulo, int cantidad) => Column(
+        children: [
+          Text('$cantidad', style: Theme.of(context).textTheme.titleLarge),
+          Text(titulo, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      );
+
+}
