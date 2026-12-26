@@ -31,6 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _cargando = true;
   bool _esDuenoGlobal = false;
   bool _operando = false;
+  int _notificacionesSinLeer = 0;
   String? _error;
 
   int get _totalOrganizaciones => _organizaciones.length;
@@ -105,10 +106,23 @@ class _HomeScreenState extends State<HomeScreen> {
         await _cargarAvisosSuscripcion();
       }
 
+      var notificacionesSinLeer = 0;
+      try {
+        final notificaciones = await _supabase
+            .from('coral_notificaciones')
+            .select('id')
+            .eq('usuario_id', user.id)
+            .isFilter('leida_en', null);
+        notificacionesSinLeer = notificaciones.length;
+      } catch (_) {
+        // La pantalla principal sigue disponible si el inbox todavía no está configurado.
+      }
+
       if (!mounted) return;
 
       setState(() {
         _esDuenoGlobal = esGlobal;
+        _notificacionesSinLeer = notificacionesSinLeer;
         _cargando = false;
       });
     } catch (e) {
@@ -246,7 +260,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _nombreAfinidad(String? codigo) {
     switch (codigo) {
       case 'ALB':
-        return 'Coro y música';
+        return 'Dirección del coral';
       case 'EVA':
         return 'Evangelismo';
       case 'LOG':
@@ -255,8 +269,6 @@ class _HomeScreenState extends State<HomeScreen> {
         return 'Cultos familiares';
       case 'ADM':
         return 'Multimedia';
-      case 'CUI':
-        return 'Cocina';
       default:
         return 'Sin afinidad';
     }
@@ -264,7 +276,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _tarjetaAfinidades() {
     if (_misAfinidades.isEmpty) return const SizedBox.shrink();
-    final principal = _misAfinidades.first;
+    final principal = _misAfinidades.firstWhere(
+      (fila) => fila['es_asignada'] == true,
+      orElse: () => _misAfinidades.first,
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(18),
@@ -278,7 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Área principal: ${_nombreAfinidad((principal['afinidad_asignada'] ?? principal['afinidad_codigo'])?.toString())}',
+            'Área principal: ${principal['afinidad_nombre']?.toString() ?? _nombreAfinidad((principal['afinidad_asignada'] ?? principal['afinidad_codigo'])?.toString())}',
             style: const TextStyle(color: _azul, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 14),
@@ -287,7 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    _nombreAfinidad(afinidad['afinidad_codigo']?.toString()),
+                    afinidad['afinidad_nombre']?.toString() ?? _nombreAfinidad(afinidad['afinidad_codigo']?.toString()),
                     style: const TextStyle(color: _texto, fontSize: 12),
                   ),
                 ),
@@ -1463,7 +1478,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 17),
               const Text(
-                'Bienvenido a Coral',
+                'Bienvenido',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white,
@@ -1529,6 +1544,15 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 23),
         _tarjetaAvisosSuscripcion(),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.account_circle_outlined, color: _azul),
+            title: const Text('Mi información'),
+            subtitle: const Text('Editar tus datos y foto de perfil.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/perfil-miembro'),
+          ),
+        ),
         Card(
           child: ListTile(
             leading: const Icon(
@@ -1737,7 +1761,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Icon(Icons.water_drop_rounded, color: _turquesa, size: 25),
             SizedBox(width: 8),
             Text(
-              'Coral',
+              'Inicio',
               style: TextStyle(
                 color: _azulOscuro,
                 fontWeight: FontWeight.w900,
@@ -1747,6 +1771,20 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: _notificacionesSinLeer == 0
+                ? 'Notificaciones'
+                : '$_notificacionesSinLeer notificaciones sin leer',
+            onPressed: () async {
+              await context.push('/notificaciones');
+              if (mounted) await _cargarDatos();
+            },
+            icon: Badge(
+              isLabelVisible: _notificacionesSinLeer > 0,
+              label: Text('$_notificacionesSinLeer'),
+              child: const Icon(Icons.notifications_outlined, color: _azul),
+            ),
+          ),
           IconButton(
             tooltip: 'Actualizar',
             onPressed: _cargando || _operando ? null : _cargarDatos,

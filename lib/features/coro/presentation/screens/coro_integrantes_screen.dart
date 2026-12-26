@@ -13,13 +13,21 @@ class CoroIntegrantesScreen extends StatefulWidget {
 
 class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
   final _supabase = Supabase.instance.client;
-  static const _voces = ['pendiente', 'soprano', 'contralto', 'tenor', 'bajo'];
+  static const _voces = [
+    'pendiente',
+    'soprano',
+    'contralto',
+    'tenor',
+    'bajo',
+    'musico',
+  ];
   static const _nombres = {
     'pendiente': 'Aún no sé mi voz',
     'soprano': 'Soprano',
     'contralto': 'Contralto',
     'tenor': 'Tenor',
     'bajo': 'Bajo',
+    'musico': 'Músico/a (sin rango vocal)',
   };
 
   bool _cargando = true;
@@ -163,13 +171,29 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
   Future<void> _guardarVoz(String miembroId, String voz) async {
     setState(() => _guardando = true);
     try {
-      await _supabase.from('coro_integrantes').upsert({
-        'organizacion_id': widget.organizacionId,
-        'organizacion_miembro_id': miembroId,
+      final existente = await _supabase
+          .from('coro_integrantes')
+          .select('id')
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('organizacion_miembro_id', miembroId)
+          .maybeSingle();
+      final datos = {
         'voz': voz,
         'actualizado_por': _supabase.auth.currentUser?.id,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }, onConflict: 'organizacion_miembro_id');
+      };
+      if (existente == null) {
+        await _supabase.from('coro_integrantes').insert({
+          ...datos,
+          'organizacion_id': widget.organizacionId,
+          'organizacion_miembro_id': miembroId,
+        });
+      } else {
+        await _supabase
+            .from('coro_integrantes')
+            .update(datos)
+            .eq('id', existente['id'].toString());
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Voz guardada.')),
@@ -273,7 +297,7 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Mi voz',
+                                'Mi participación en el coro',
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                               const SizedBox(height: 10),
@@ -298,7 +322,7 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Si todavía no conoces tu registro vocal, déjalo pendiente y el director podrá ayudarte a definirlo.',
+                                'Elige tu rango vocal o marca Músico/a si participas con un instrumento.',
                               ),
                             ],
                           ),
@@ -307,7 +331,7 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
                     if (_esLider) ...[
                       const SizedBox(height: 12),
                       Text(
-                        'Integrantes por voz',
+                        'Integrantes por participación',
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       for (final voz in _voces)

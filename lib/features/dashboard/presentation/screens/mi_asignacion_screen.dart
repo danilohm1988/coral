@@ -15,12 +15,11 @@ class _MiAsignacionScreenState extends State<MiAsignacionScreen> {
   Map<String, dynamic>? _asignacion;
 
   static const Map<String, String> _areas = {
-    'ALB': 'Coro y música',
+    'ALB': 'Dirección del coral',
     'EVA': 'Evangelismo',
     'LOG': 'Logística',
     'ENS': 'Cultos familiares',
     'ADM': 'Multimedia',
-    'CUI': 'Cocina',
   };
 
   @override
@@ -35,11 +34,12 @@ class _MiAsignacionScreenState extends State<MiAsignacionScreen> {
       _error = null;
     });
     try {
-      final respuesta = await _supabase.rpc('coral_mi_asignacion');
+      final respuesta = await _supabase.rpc('coral_mis_afinidades');
       final filas = List<Map<String, dynamic>>.from(respuesta as List);
+      final seleccionada = filas.where((fila) => fila['es_asignada'] == true).toList();
       if (!mounted) return;
       setState(() {
-        _asignacion = filas.isEmpty ? null : filas.first;
+        _asignacion = seleccionada.isEmpty ? null : seleccionada.first;
         _cargando = false;
       });
     } catch (e) {
@@ -55,7 +55,8 @@ class _MiAsignacionScreenState extends State<MiAsignacionScreen> {
   Widget build(BuildContext context) {
     final fila = _asignacion;
     final codigo = fila?['afinidad_asignada']?.toString();
-    final area = _areas[codigo] ?? 'Aún no hay una sugerencia';
+    final area = fila?['afinidad_nombre']?.toString() ??
+        _areas[codigo] ?? 'Aún no hay una sugerencia';
     final manual = fila?['es_manual'] == true;
     return Scaffold(
       appBar: AppBar(

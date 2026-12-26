@@ -307,6 +307,12 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
         'organizacion_id': widget.organizacionId,
         'descripcion': descripcion.text.trim(),
         'responsable': responsable,
+        'responsable_miembro_ids': responsables
+            .where((persona) => responsablesSeleccionados
+                .contains(persona['cargo_id'].toString()))
+            .map((persona) => persona['miembro_id'].toString())
+            .toSet()
+            .toList(),
         'fecha_limite': '${fechaLimite.year.toString().padLeft(4, '0')}-${fechaLimite.month.toString().padLeft(2, '0')}-${fechaLimite.day.toString().padLeft(2, '0')}',
         'creado_por': uid,
         'actualizado_por': uid,
@@ -440,6 +446,12 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
     try {
       await _db.from('organizacion_acta_acuerdos').update({
         'responsable': responsablesFinales.join('\n'),
+        'responsable_miembro_ids': disponibles
+            .where((persona) => seleccionados
+                .contains(persona['cargo_id'].toString()))
+            .map((persona) => persona['miembro_id'].toString())
+            .toSet()
+            .toList(),
         'actualizado_por': uid,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', tarea['id'].toString());

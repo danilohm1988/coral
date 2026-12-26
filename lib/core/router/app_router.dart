@@ -15,6 +15,7 @@ import '../../features/organizaciones/presentation/screens/invitaciones_screen.d
 import '../../features/organizaciones/presentation/screens/solicitar_ingreso_screen.dart';
 import '../../features/dashboard/presentation/screens/cuestionario_admin_screen.dart';
 import '../../features/dashboard/presentation/screens/mi_asignacion_screen.dart';
+import '../../features/dashboard/presentation/screens/notificaciones_screen.dart';
 import '../../features/organizaciones/presentation/screens/asignaciones_screen.dart';
 import '../../features/coro/presentation/screens/coro_integrantes_screen.dart';
 import '../../features/coro/presentation/screens/coro_ensayos_screen.dart';
@@ -28,13 +29,21 @@ import '../../features/organizaciones/presentation/screens/tesoreria_screen.dart
 import '../../features/organizaciones/presentation/screens/secretaria_screen.dart';
 import '../../features/organizaciones/presentation/screens/tareas_pendientes_screen.dart';
 import '../../features/organizaciones/presentation/screens/area_cargo_screen.dart';
+import '../../features/organizaciones/presentation/screens/area_servicio_modulo_screen.dart';
+import '../../features/organizaciones/presentation/screens/calendario_organizacion_screen.dart';
 
 final appRouter = GoRouter(
-  initialLocation: '/login',
+  initialLocation: '/inicio',
   redirect: (context, state) {
     final uriString = state.uri.toString();
 
     if (uriString.contains('login-callback')) {
+      return '/inicio';
+    }
+
+    // En web el navegador puede conservar /home después de un hot restart.
+    // Pasar por /inicio vuelve a comprobar la versión vigente del cuestionario.
+    if (state.matchedLocation == '/home') {
       return '/inicio';
     }
 
@@ -55,6 +64,10 @@ final appRouter = GoRouter(
       builder: (context, state) => const InicioCoralScreen(),
     ),
     GoRoute(
+      path: '/notificaciones',
+      builder: (context, state) => const NotificacionesScreen(),
+    ),
+    GoRoute(
       path: '/cuestionario',
       builder: (context, state) => const CuestionarioScreen(),
     ),
@@ -72,6 +85,12 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/admin/cuestionario',
       builder: (context, state) => const CuestionarioAdminScreen(),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/cuestionario',
+      builder: (context, state) => CuestionarioAdminScreen(
+        organizacionId: state.pathParameters['id']!,
+      ),
     ),
     GoRoute(
       path: '/mi-asignacion',
@@ -109,10 +128,24 @@ final appRouter = GoRouter(
       ),
     ),
     GoRoute(
+      path: '/organizacion/:id/calendario',
+      builder: (context, state) => CalendarioOrganizacionScreen(
+        organizacionId: state.pathParameters['id']!,
+        eventoId: state.uri.queryParameters['evento'],
+      ),
+    ),
+    GoRoute(
       path: '/organizacion/:id/cartera/:cargoId',
       builder: (context, state) => AreaCargoScreen(
         organizacionId: state.pathParameters['id']!,
         cargoId: state.pathParameters['cargoId']!,
+      ),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/area-servicio/:codigo',
+      builder: (context, state) => AreaServicioModuloScreen(
+        organizacionId: state.pathParameters['id']!,
+        codigo: state.pathParameters['codigo']!,
       ),
     ),
     GoRoute(
@@ -202,27 +235,12 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
     // Obtener las membresías activas del usuario.
     final membresias = await supabase
         .from('organizacion_miembros')
-        .select('id, estado, rol')
+        .select('id, organizacion_id, estado, rol')
         .eq('usuario_id', usuario.id);
 
-    final todasLasMembresias = membresias
-        .map((m) => m['id'] as String)
-        .toList();
-
-    final idsMembresiasActivas = membresias
+    final membresiasActivas = membresias
         .where((m) => m['estado'] == 'activo')
-        .map((m) => m['id'] as String)
         .toList();
-
-    final rolesActivos = membresias
-        .where((m) => m['estado'] == 'activo')
-        .map((m) => m['rol']?.toString())
-        .toList();
-    const rolesLiderazgo = {'propietario', 'administrador', 'lider'};
-    if (rolesActivos.isNotEmpty &&
-        rolesActivos.every((rol) => rolesLiderazgo.contains(rol))) {
-      return '/home';
-    }
 
     final esDuenoGlobal = await supabase
         .from('roles_globales')
@@ -233,6 +251,11 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
         .maybeSingle();
     if (esDuenoGlobal != null) return '/home';
 
+    // Una persona primero debe solicitar ingreso con el código de su
+    // organización. El perfil de miembro y el cuestionario se habilitan
+    // después de que el líder apruebe la membresía.
+    if (membresiasActivas.isEmpty) return '/solicitar-ingreso';
+
     final perfil = await supabase
         .from('perfiles_miembros')
         .select('usuario_id')
@@ -240,31 +263,60 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
         .maybeSingle();
     if (perfil == null) return '/perfil-miembro';
 
-    if (idsMembresiasActivas.isEmpty) {
-      return '/home';
+    // La persona propietaria es quien compra la membresía y queda exenta.
+    // Los demás líderes y miembros sí deben completar el cuestionario.
+    final membresiasEvaluables = membresiasActivas
+        .where((m) => m['rol']?.toString().toLowerCase() != 'propietario')
+        .toList();
+    if (membresiasEvaluables.isEmpty) return '/home';
+
+    // Conserva el Inicio del líder cuando ya completó un cuestionario en al
+    // menos una de sus organizaciones. No debe quedar bloqueado por otra
+    // organización a la que también pertenece y donde aún no respondió.
+    var tieneEvaluacionVigente = false;
+    for (final membresia in membresiasEvaluables) {
+      final membresiaId = membresia['id'] as String;
+      final organizacionId = membresia['organizacion_id']?.toString();
+      Map<String, dynamic>? version;
+
+      if (organizacionId != null) {
+        final propia = await supabase
+            .from('cuestionario_versiones')
+            .select('id')
+            .eq('organizacion_id', organizacionId)
+            .eq('estado', 'publicada')
+            .order('numero_version', ascending: false)
+            .limit(1)
+            .maybeSingle();
+        if (propia != null) version = Map<String, dynamic>.from(propia);
+      }
+
+      version ??= await supabase
+          .from('cuestionario_versiones')
+          .select('id')
+          .isFilter('organizacion_id', null)
+          .eq('estado', 'publicada')
+          .order('numero_version', ascending: false)
+          .limit(1)
+          .maybeSingle();
+
+      if (version == null) continue;
+
+      final evaluacionVigente = await supabase
+          .from('cuestionario_evaluaciones')
+          .select('id')
+          .eq('organizacion_miembro_id', membresiaId)
+          .eq('version_id', version['id'].toString())
+          .eq('estado', 'completada')
+          .limit(1)
+          .maybeSingle();
+
+      if (evaluacionVigente != null) {
+        tieneEvaluacionVigente = true;
+      }
     }
 
-    final evaluaciones = await supabase
-        .from('cuestionario_evaluaciones')
-        .select('id')
-        .inFilter('organizacion_miembro_id', todasLasMembresias)
-        .eq('estado', 'completada')
-        .limit(1);
-
-    if (evaluaciones.isNotEmpty) {
-      return '/home';
-    }
-
-    final version = await supabase
-        .from('cuestionario_versiones')
-        .select('id')
-        .eq('estado', 'publicada')
-        .order('numero_version', ascending: false)
-        .limit(1)
-        .maybeSingle();
-    if (version == null) return '/home';
-
-    return '/cuestionario';
+    return tieneEvaluacionVigente ? '/home' : '/cuestionario';
   }
 
   void _reintentar() {
@@ -326,6 +378,8 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
         switch (snapshot.data) {
           case '/login':
             return const LoginScreen();
+          case '/perfil-miembro':
+            return const PerfilMiembroScreen();
           case '/cuestionario':
             return const CuestionarioScreen();
           case '/home':

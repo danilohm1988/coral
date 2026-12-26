@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/services/invitaciones_service.dart';
@@ -49,6 +50,19 @@ class _SolicitarIngresoScreenState extends State<SolicitarIngresoScreen> {
           .select('id, organizacion_id, estado, created_at')
           .eq('usuario_id', usuario.id)
           .order('created_at', ascending: false);
+
+      final membresiaActiva = await _supabase
+          .from('organizacion_miembros')
+          .select('id')
+          .eq('usuario_id', usuario.id)
+          .eq('estado', 'activo')
+          .limit(1)
+          .maybeSingle();
+
+      if (membresiaActiva != null) {
+        if (mounted) context.go('/inicio');
+        return;
+      }
 
       if (!mounted) return;
 

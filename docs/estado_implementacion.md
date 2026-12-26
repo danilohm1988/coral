@@ -13,12 +13,17 @@ Este documento acompaña la lista completa de producto en `vision_producto_coral
 - Panel del líder: consulta y búsqueda de miembros activos con rol y datos de contacto básicos.
 - Panel del líder: directiva con cargos repetibles y tareas personalizables, titulares y ayudantes elegidos manualmente o por afinidad, plantilla de mesa directiva y equipos automáticos que se actualizan al completar cuestionarios.
 - Tesorería: libro de ingresos y gastos en Bs, saldo acumulado, edición por titulares/ayudantes autorizados y consulta de solo lectura para la dirección, con auditoría de cambios.
+- Secretaría: actas con horario y orden del día, seguimiento de informes faltantes por cargo, asistencia por miembro con motivo de ausencia, tareas vinculadas y firmas electrónicas manuscritas autenticadas en el PDF.
+- Secretaría: cada titular puede corregir su informe mientras el acta está en borrador; al enviar un informe, se crea una notificación para Secretaría.
+- Calendario general: actividades compartidas por fecha/hora para todos los miembros activos; titulares y apoyos de carteras pueden agendar, y el primer líder, Secretaría 1/2 o quien creó el evento pueden editarlo y registrar su resultado. Crear, reprogramar o cancelar genera una notificación en Coral y push Android si está configurado.
+- Secretaría: cliente FCM y función Edge preparados para recordatorios de reuniones e informes pendientes. La entrega real en segundo plano requiere configurar el proyecto Firebase/APNs y programar la función según `docs/configurar_notificaciones_firebase.md`.
+- Notificaciones: bandeja personal de tareas asignadas y avisos del coro, contador de pendientes dentro de Coral y envío push por Firebase. iOS nativo requiere APNs; como alternativa sin membresía Apple, se puede usar la versión web instalada en la pantalla de inicio en iOS 16.4 o posterior.
 - Módulo del coro en progreso: registro de voz, lista por voz con foto y edad, cargos de director/subdirector, programación, edición y cancelación de ensayos, asistencia manual por ensayo, repertorio editable con letra/acordes/tonos, asignación de partes/estado de preparación y avisos publicados por dirección para los integrantes.
 
 ## Trabajo pendiente de la lista
 
 1. Completar el módulo del coro: asistencia QR, notificaciones automáticas de recordatorio, pistas y recursos de audio/video.
-2. Panel del líder: estadísticas de la organización y actividades con roles requeridos, grupos equilibrados, confirmación de asistencia y calendario general.
+2. Panel del líder: estadísticas de la organización y actividades con roles requeridos, grupos equilibrados y confirmación de asistencia.
 3. Seguimiento de asistencia, alertas y motivos de ausencia.
 4. Grupos y chat por actividad.
 5. Devocional, discipulado, peticiones, testimonios, insignias y acompañamiento a nuevos.

@@ -17,11 +17,39 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
   String? _error;
   List<Map<String, dynamic>> _cargos = [];
   List<Map<String, dynamic>> _miembros = [];
+  List<Map<String, dynamic>> _areasAfinidad = [];
   Map<String, List<Map<String, dynamic>>> _apoyosPorCargo = {};
 
+  /// Treat common ways of writing the same numbered cargo as equivalent so
+  /// the automatic template does not recreate cargos added manually.
+  String _claveNombreCargo(String nombre) {
+    var texto = nombre.toLowerCase().trim();
+    const reemplazos = {
+      'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ü': 'u',
+    };
+    reemplazos.forEach((buscar, reemplazar) {
+      texto = texto.replaceAll(buscar, reemplazar);
+    });
+    texto = texto.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    texto = texto.replaceAll(
+      RegExp(r'\b(1er|1ro|1ra|primer|primero|primera)\b'),
+      '1',
+    );
+    texto = texto.replaceAll(
+      RegExp(r'\b(2do|2da|segundo|segunda)\b'),
+      '2',
+    );
+    texto = texto.replaceAll(
+      RegExp(r'\b(3er|3ro|3ra|tercer|tercero|tercera)\b'),
+      '3',
+    );
+    if (texto == 'directora del coral') return '1 directora del coral';
+    return texto;
+  }
+
   static const _afinidades = <String, String>{
-    'ALB': 'Coro y música', 'EVA': 'Evangelismo', 'LOG': 'Logística',
-    'ENS': 'Enseñanza y cultos familiares', 'ADM': 'Multimedia', 'CUI': 'Cocina',
+    'ALB': 'Dirección del coral', 'EVA': 'Evangelismo', 'LOG': 'Logística',
+    'ENS': 'Enseñanza y cultos familiares', 'ADM': 'Multimedia',
   };
   @override
   void initState() { super.initState(); _cargar(); }
@@ -40,6 +68,9 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       final apoyos = await _db.from('organizacion_cargo_apoyos')
           .select('id, cargo_id, organizacion_miembro_id, permisos')
           .eq('organizacion_id', widget.organizacionId);
+      final areasAfinidad = await _db.from('cuestionario_areas_servicio')
+          .select('codigo, nombre, descripcion').eq('organizacion_id', widget.organizacionId)
+          .eq('activo', true).order('orden');
       final uids = miembros.map((m) => m['usuario_id'].toString()).toSet().toList();
       final perfiles = uids.isEmpty ? <Map<String, dynamic>>[] :
           List<Map<String, dynamic>>.from(await _db.from('perfiles_miembros')
@@ -95,7 +126,7 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
         (listaApoyos[fila['cargo_id'].toString()] ??= []).add(fila);
       }
       if (!mounted) return;
-      setState(() { _miembros = listaMiembros; _cargos = listaCargos; _apoyosPorCargo = listaApoyos; _puedeEditar = puedeEditar; _cargando = false; });
+      setState(() { _miembros = listaMiembros; _cargos = listaCargos; _apoyosPorCargo = listaApoyos; _areasAfinidad = List<Map<String, dynamic>>.from(areasAfinidad); _puedeEditar = puedeEditar; _cargando = false; });
     } catch (e) {
       if (!mounted) return;
       setState(() { _error = e.toString(); _cargando = false; });
@@ -105,10 +136,19 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
   Future<void> _editar([Map<String, dynamic>? existente]) async {
     final nombre = TextEditingController(text: existente?['nombre']?.toString() ?? '');
     final tareas = TextEditingController(text: existente?['tareas']?.toString() ?? '');
+    final busquedaResponsable = TextEditingController();
     var asignado = existente?['asignado_miembro_id']?.toString();
-    final guardar = await showDialog<bool>(context: context, builder: (dialogContext) => StatefulBuilder(builder: (context, refresh) => AlertDialog(
+    var buscandoResponsable = false;
+    final guardar = await showDialog<bool>(context: context, builder: (dialogContext) => StatefulBuilder(builder: (context, refresh) {
+      final media = MediaQuery.of(context);
+      final alturaLista = (media.size.height - media.viewInsets.bottom - 300)
+          .clamp(80.0, 220.0)
+          .toDouble();
+      return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      constraints: const BoxConstraints(maxWidth: 520),
       title: Text(existente == null ? 'Añadir cargo' : 'Editar cargo'),
-      content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         TextField(controller: nombre, maxLength: 100, decoration: const InputDecoration(labelText: 'Nombre del cargo')),
         TextField(controller: tareas, minLines: 2, maxLines: 5, maxLength: 2000, decoration: const InputDecoration(labelText: 'Trabajo y responsabilidades')),
         const SizedBox(height: 12),
@@ -116,29 +156,80 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
           Text('Persona responsable', style: Theme.of(context).textTheme.titleSmall),
           if (_miembros.isEmpty)
             const Padding(padding: EdgeInsets.only(top: 8), child: Text('Aún no hay miembros activos para asignar a este cargo.'))
+          else if (buscandoResponsable) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: busquedaResponsable,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Buscar persona responsable',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (_) => refresh(() {}),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: alturaLista,
+              child: Builder(builder: (context) {
+                final consulta = busquedaResponsable.text.trim().toLowerCase();
+                final resultados = _miembros.where((miembro) =>
+                  (miembro['nombre'] as String).toLowerCase().contains(consulta)).toList();
+                if (resultados.isEmpty) {
+                  return const Center(child: Text('No se encontraron miembros.'));
+                }
+                return ListView.builder(
+                  itemCount: resultados.length,
+                  itemBuilder: (context, index) {
+                    final miembro = resultados[index];
+                    final id = miembro['id'] as String;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(id == asignado ? Icons.radio_button_checked : Icons.person_outline),
+                      title: Text(miembro['nombre'] as String),
+                      onTap: () => refresh(() {
+                        asignado = id;
+                        buscandoResponsable = false;
+                        busquedaResponsable.clear();
+                      }),
+                    );
+                  },
+                );
+              }),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => refresh(() {
+                  buscandoResponsable = false;
+                  busquedaResponsable.clear();
+                }),
+                child: const Text('Cancelar búsqueda'),
+              ),
+            ),
+          ]
           else
             OutlinedButton.icon(
               icon: const Icon(Icons.person_search_outlined),
               label: Text(asignado == null ? 'Buscar persona responsable' :
                 _miembros.firstWhere((m) => m['id'] == asignado, orElse: () => {'nombre': 'Miembro activo'})['nombre'] as String),
-              onPressed: () async {
-                final elegido = await _buscarMiembro(context, asignado);
-                if (elegido != null) refresh(() => asignado = elegido);
-              },
+              onPressed: () => refresh(() => buscandoResponsable = true),
             ),
             if (asignado != null) TextButton(onPressed: () => refresh(() => asignado = null), child: const Text('Dejar cargo vacante')),
         ]))),
       ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')), FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Guardar'))],
-    )));
-    if (guardar != true) { nombre.dispose(); tareas.dispose(); return; }
-    if (nombre.text.trim().length < 2) { _mensaje('Escribe el nombre del cargo.'); nombre.dispose(); tareas.dispose(); return; }
+    );
+    }));
+    if (guardar != true) { nombre.dispose(); tareas.dispose(); busquedaResponsable.dispose(); return; }
+    if (nombre.text.trim().length < 2) { _mensaje('Escribe el nombre del cargo.'); nombre.dispose(); tareas.dispose(); busquedaResponsable.dispose(); return; }
     final userId = _db.auth.currentUser?.id;
-    if (userId == null) { _mensaje('La sesión terminó. Inicia sesión nuevamente.'); nombre.dispose(); tareas.dispose(); return; }
+    if (userId == null) { _mensaje('La sesión terminó. Inicia sesión nuevamente.'); nombre.dispose(); tareas.dispose(); busquedaResponsable.dispose(); return; }
     setState(() => _guardando = true);
     try {
-      final tesorero = nombre.text.trim().toLowerCase().contains('tesorer');
-      final datos = {'nombre': nombre.text.trim(), 'tareas': tareas.text.trim(), 'permisos': tesorero ? <String>['tesoreria'] : <String>[], 'asignado_miembro_id': asignado, 'updated_at': DateTime.now().toUtc().toIso8601String()};
+      final nombreCargo = nombre.text.trim();
+      final permisos = _permisosInicialesCargo(nombreCargo);
+      final datos = {'nombre': nombreCargo, 'tareas': tareas.text.trim(), 'permisos': permisos, 'asignado_miembro_id': asignado, 'updated_at': DateTime.now().toUtc().toIso8601String()};
       if (existente == null) {
         await _db.from('organizacion_cargos_directiva').insert({...datos, 'afinidad_codigo': null, 'equipo_apoyo_automatico': false, 'organizacion_id': widget.organizacionId, 'creado_por': userId});
       } else {
@@ -147,50 +238,20 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       await _cargar();
       _mensaje('Cargo guardado.');
     } catch (e) { _mensaje('No se pudo guardar: $e'); }
-    finally { nombre.dispose(); tareas.dispose(); if (mounted) setState(() => _guardando = false); }
+    finally { nombre.dispose(); tareas.dispose(); busquedaResponsable.dispose(); if (mounted) setState(() => _guardando = false); }
   }
 
-  Future<String?> _buscarMiembro(BuildContext context, String? seleccionado) {
-    final busqueda = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, actualizar) {
-        final consulta = busqueda.text.trim().toLowerCase();
-        final resultados = _miembros.where((miembro) =>
-          (miembro['nombre'] as String).toLowerCase().contains(consulta)).toList();
-        return AlertDialog(
-          title: const Text('Buscar miembro activo'),
-          content: SizedBox(width: 440, height: 420, child: Column(children: [
-            TextField(
-              controller: busqueda,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Nombre de la persona',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) => actualizar(() {}),
-            ),
-            const SizedBox(height: 8),
-            Expanded(child: resultados.isEmpty
-              ? const Center(child: Text('No se encontraron miembros.'))
-              : ListView.builder(
-                  itemCount: resultados.length,
-                  itemBuilder: (context, index) {
-                    final miembro = resultados[index];
-                    final id = miembro['id'] as String;
-                    return ListTile(
-                      leading: Icon(id == seleccionado ? Icons.radio_button_checked : Icons.person_outline),
-                      title: Text(miembro['nombre'] as String),
-                      onTap: () => Navigator.pop(dialogContext, id),
-                    );
-                  },
-                )),
-          ])),
-          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar'))],
-        );
-      }),
-    ).whenComplete(busqueda.dispose);
+  List<String> _permisosInicialesCargo(String nombre) {
+    final normalizado = nombre.toLowerCase();
+    if (normalizado.contains('tesorer')) return ['tesoreria'];
+    if (normalizado.contains('directora del coral') ||
+        normalizado.contains('líder de músicos') ||
+        normalizado.contains('lider de musicos') ||
+        normalizado.contains('líder de alabanza') ||
+        normalizado.contains('lider de alabanza')) {
+      return ['coro'];
+    }
+    return [];
   }
 
   Future<void> _borrar(Map<String, dynamic> cargo) async {
@@ -218,6 +279,12 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
     final plantilla = <Map<String, dynamic>>[
       {'nombre':'Segundo líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la dirección general y coordinar a los demás responsables.'},
       {'nombre':'Tercer líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la coordinación y dar seguimiento a los equipos.'},
+      {'nombre':'1ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar el trabajo general del coral y articular a las directoras, líderes de músicos y líderes de alabanza.'},
+      {'nombre':'2da directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar a la primera directora, dar seguimiento a los equipos y cubrir la coordinación cuando sea necesario.'},
+      {'nombre':'1er líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar a los músicos, organizar ensayos instrumentales y preparar la participación musical de las actividades.'},
+      {'nombre':'2do líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar al primer líder de músicos, dar seguimiento a los instrumentistas y cubrir la coordinación cuando sea necesario.'},
+      {'nombre':'1er líder de alabanza','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar a los vocalistas, organizar los grupos de alabanza y preparar los cantos para las actividades.'},
+      {'nombre':'2do líder de alabanza','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar al primer líder de alabanza, dar seguimiento a los vocalistas y cubrir la coordinación cuando sea necesario.'},
       {'nombre':'Tesorero 1','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Registrar ingresos y gastos, cuidar el fondo y presentar informes.'},
       {'nombre':'Tesorero 2','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Registrar ingresos y gastos, cuidar el fondo y presentar informes.'},
       {'nombre':'Secretaria 1','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Registrar acuerdos, asistencia, avisos y seguimiento de tareas.'},
@@ -225,25 +292,42 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       {'nombre':'Encargado de evangelismo','afinidad_codigo':'EVA','equipo_apoyo_automatico':true,'tareas':'Coordinar salidas, invitaciones y actividades de evangelismo.'},
       {'nombre':'Encargado de discipulado','afinidad_codigo':'ENS','equipo_apoyo_automatico':true,'tareas':'Organizar el discipulado y acompañar el crecimiento espiritual.'},
       {'nombre':'Encargado de consolidación y nuevos convertidos','afinidad_codigo':'ENS','equipo_apoyo_automatico':true,'tareas':'Contactar, integrar y acompañar a nuevos convertidos.'},
-      {'nombre':'Encargado de ayunos y vigilias','afinidad_codigo':'ENS','equipo_apoyo_automatico':true,'tareas':'Planificar ayunos, vigilias y turnos de oración.'},
+      {'nombre':'Encargado de ayunos y vigilias','afinidad_codigo':'AYV','equipo_apoyo_automatico':true,'tareas':'Planificar ayunos, vigilias y turnos de oración.'},
       {'nombre':'Encargado de logística','afinidad_codigo':'LOG','equipo_apoyo_automatico':true,'tareas':'Coordinar materiales, espacio, transporte y preparación de actividades.'},
-      {'nombre':'Encargado de intercesión','afinidad_codigo':'ENS','equipo_apoyo_automatico':true,'tareas':'Recibir peticiones y coordinar tiempos de intercesión.'},
+      {'nombre':'Encargado de intercesión','afinidad_codigo':'INT','equipo_apoyo_automatico':true,'tareas':'Recibir peticiones y coordinar tiempos de intercesión.'},
       {'nombre':'Encargado de redes sociales','afinidad_codigo':'ADM','equipo_apoyo_automatico':true,'tareas':'Coordinar publicaciones y comunicación digital.'},
     ];
     try {
       setState(() => _guardando = true);
-      final existentes = await _db.from('organizacion_cargos_directiva').select('nombre, afinidad_codigo').eq('organizacion_id', widget.organizacionId);
+      final existentes = await _db.from('organizacion_cargos_directiva')
+          .select('nombre')
+          .eq('organizacion_id', widget.organizacionId);
+      final nombresExistentes = existentes
+          .map((e) => _claveNombreCargo(e['nombre']?.toString() ?? ''))
+          .where((nombre) => nombre.isNotEmpty)
+          .toSet();
+      var agregados = 0;
+      var omitidos = 0;
       for (final cargo in plantilla) {
-        final mismoNombre = existentes.where((e) => e['nombre'].toString().toLowerCase() == cargo['nombre'].toString().toLowerCase()).length;
-        final cantidadPlantilla = plantilla.where((e) => e['nombre'] == cargo['nombre']).length;
-        final yaCreados = plantilla.takeWhile((e) => e != cargo).where((e) => e['nombre'] == cargo['nombre']).length;
-        if (mismoNombre <= yaCreados && mismoNombre < cantidadPlantilla) {
-          final esTesoreria = cargo['nombre'].toString().toLowerCase().startsWith('tesorer');
-          await _db.from('organizacion_cargos_directiva').insert({...cargo, 'organizacion_id': widget.organizacionId, 'permisos': esTesoreria ? <String>['tesoreria'] : <String>[], 'creado_por': _db.auth.currentUser!.id});
+        final clave = _claveNombreCargo(cargo['nombre'].toString());
+        if (!nombresExistentes.add(clave)) {
+          omitidos++;
+          continue;
         }
+        await _db.from('organizacion_cargos_directiva').insert({
+          ...cargo,
+          'organizacion_id': widget.organizacionId,
+          'permisos': _permisosInicialesCargo(cargo['nombre'].toString()),
+          'creado_por': _db.auth.currentUser!.id,
+        });
+        agregados++;
       }
       await _cargar();
-      _mensaje('Mesa directiva creada. Puedes asignar o cambiar a sus titulares y ayudantes.');
+      _mensaje(
+        'Mesa directiva actualizada: $agregados cargos agregados y '
+        '$omitidos ya existentes omitidos. Asigna titulares para que '
+        'puedan consultar tareas y usar el calendario compartido.',
+      );
     } catch (e) { _mensaje('No se pudo crear la mesa: $e'); }
     finally { if (mounted) setState(() => _guardando = false); }
   }
@@ -252,14 +336,15 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
     try {
       setState(() => _guardando = true);
       final filas = await _db.rpc('coral_listar_asignaciones', params: {'p_organizacion_id': widget.organizacionId});
-      final codigos = <String>{for (final f in filas as List) if (_afinidades.containsKey(f['afinidad_sugerida']?.toString()) && ((f['puntuacion_sugerida'] as num?)?.toDouble() ?? 0) > 0) f['afinidad_sugerida'].toString()};
-      final nombres = {'ALB':'Equipo de coro y música','EVA':'Equipo de evangelismo','LOG':'Equipo de logística','ENS':'Equipo de discipulado y acompañamiento','ADM':'Equipo de multimedia y redes','CUI':'Equipo de cocina'};
+      final codigosAreas = _areasAfinidad.map((a) => a['codigo'].toString()).toSet();
+      final codigos = <String>{for (final f in filas as List) if (codigosAreas.contains(f['afinidad_sugerida']?.toString()) && ((f['puntuacion_sugerida'] as num?)?.toDouble() ?? 0) > 0) f['afinidad_sugerida'].toString()};
       if (codigos.isEmpty) { _mensaje('Todavía no hay miembros con cuestionario completado para generar equipos.'); return; }
       final existentes = await _db.from('organizacion_cargos_directiva').select('afinidad_codigo').eq('organizacion_id', widget.organizacionId);
       final afinidadesExistentes = existentes.map((e) => e['afinidad_codigo']?.toString()).toSet();
       for (final codigo in codigos) {
         if (afinidadesExistentes.contains(codigo)) continue;
-        await _db.from('organizacion_cargos_directiva').insert({'organizacion_id': widget.organizacionId, 'nombre': nombres[codigo], 'tareas': 'Coordinar el equipo de ${_afinidades[codigo]}.', 'afinidad_codigo': codigo, 'equipo_apoyo_automatico': true, 'permisos': <String>[], 'creado_por': _db.auth.currentUser!.id});
+        final area = _areasAfinidad.firstWhere((a) => a['codigo'].toString() == codigo);
+        await _db.from('organizacion_cargos_directiva').insert({'organizacion_id': widget.organizacionId, 'nombre': 'Equipo de ${area['nombre']}', 'tareas': 'Coordinar el equipo de ${area['nombre']}.', 'afinidad_codigo': codigo, 'equipo_apoyo_automatico': true, 'permisos': <String>[], 'creado_por': _db.auth.currentUser!.id});
       }
       await _cargar();
       _mensaje('Se crearon los equipos sugeridos por afinidad.');
@@ -268,6 +353,13 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
   }
 
   void _mensaje(String texto) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto))); }
+
+  String _nombreAfinidad(String codigo) {
+    for (final area in _areasAfinidad) {
+      if (area['codigo']?.toString() == codigo) return area['nombre']?.toString() ?? codigo;
+    }
+    return _afinidades[codigo] ?? codigo;
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -291,7 +383,7 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
               childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               children: [
                 if ((cargo['tareas']?.toString() ?? '').isNotEmpty) Align(alignment: Alignment.centerLeft, child: Text('Trabajo: ${cargo['tareas']}')),
-                if (afinidad != null) Align(alignment: Alignment.centerLeft, child: Text('Afinidad para vacante: ${_afinidades[afinidad] ?? afinidad}')),
+                if (afinidad != null) Align(alignment: Alignment.centerLeft, child: Text('Afinidad para vacante: ${_nombreAfinidad(afinidad)}')),
                 const SizedBox(height: 8),
                 Align(alignment: Alignment.centerLeft, child: Text('Ayudantes: ${apoyos.isEmpty ? 'Ninguno asignado' : apoyos.map((a) => a['nombre']).join(', ')}')),
                 if (apoyos.isNotEmpty) ...apoyos.map((a) {

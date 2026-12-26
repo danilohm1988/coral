@@ -101,7 +101,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       // devuelve una sesión, el usuario puede continuar.
       _mostrarMensaje('Tu cuenta fue creada correctamente.', esError: false);
 
-      context.go('/perfil-miembro');
+      context.go('/inicio');
     } on AuthException catch (error) {
       if (!mounted) return;
 

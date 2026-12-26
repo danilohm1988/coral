@@ -17,23 +17,11 @@ class CoroPartesScreen extends StatefulWidget {
 
 class _CoroPartesScreenState extends State<CoroPartesScreen> {
   final _supabase = Supabase.instance.client;
-  static const _partes = [
-    'sin_asignar',
-    'solista',
-    'soprano',
-    'contralto',
-    'tenor',
-    'bajo',
-    'instrumento',
-  ];
+  static const _partes = ['sin_asignar', 'solista', 'instrumento'];
   static const _estados = ['pendiente', 'ensayando', 'lista'];
   static const _nombres = {
     'sin_asignar': 'Sin asignar',
     'solista': 'Solista',
-    'soprano': 'Soprano',
-    'contralto': 'Contralto',
-    'tenor': 'Tenor',
-    'bajo': 'Bajo',
     'instrumento': 'Instrumento',
     'pendiente': 'Pendiente',
     'ensayando': 'Ensayando',
@@ -61,10 +49,12 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
     try {
       final user = _supabase.auth.currentUser;
       if (user == null) throw Exception('Inicia sesión para continuar.');
-      final permiso = await _supabase.rpc(
-        'coral_puede_gestionar_modulo',
-        params: {'p_organizacion_id': widget.organizacionId, 'p_modulo': 'coro'},
-      ) as bool;
+      final permiso =
+          await _supabase.rpc(
+                'coral_puede_coordinar_coro_musica',
+                params: {'p_organizacion_id': widget.organizacionId},
+              )
+              as bool;
       final song = await _supabase
           .from('coro_canciones')
           .select('titulo')
@@ -87,10 +77,7 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
                 .eq('organizacion_id', widget.organizacionId)
                 .eq('estado', 'activo')
           : [
-              {
-                'id': propia['id'],
-                'usuario_id': user.id,
-              },
+              {'id': propia['id'], 'usuario_id': user.id},
             ];
       final miembros = List<Map<String, dynamic>>.from(rows);
       final memberIds = miembros.map((m) => m['id'].toString()).toList();
@@ -110,8 +97,7 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
           asignacion['organizacion_miembro_id'].toString(): asignacion,
       };
       final perfilPorUsuario = {
-        for (final perfil in perfiles)
-          perfil['usuario_id'].toString(): perfil,
+        for (final perfil in perfiles) perfil['usuario_id'].toString(): perfil,
       };
       final resultado = miembros.map((miembro) {
         final miembroId = miembro['id'].toString();
@@ -120,8 +106,11 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
         return {
           'id': miembroId,
           'nombre': perfil?['nombre_completo'] ?? 'Integrante',
-          'parte': asignacion?['parte']?.toString() ?? 'sin_asignar',
-          'estado': asignacion?['estado_preparacion']?.toString() ?? 'pendiente',
+          'parte': _partes.contains(asignacion?['parte']?.toString())
+              ? asignacion!['parte'].toString()
+              : 'sin_asignar',
+          'estado':
+              asignacion?['estado_preparacion']?.toString() ?? 'pendiente',
         };
       }).toList();
       resultado.sort(
@@ -174,7 +163,10 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
     }
   }
 
-  Future<void> _guardarEstado(Map<String, dynamic> miembro, String estado) async {
+  Future<void> _guardarEstado(
+    Map<String, dynamic> miembro,
+    String estado,
+  ) async {
     if (!_puedeGestionar || miembro['parte'] == 'sin_asignar') return;
     setState(() => _guardando = true);
     try {
@@ -197,125 +189,123 @@ class _CoroPartesScreenState extends State<CoroPartesScreen> {
 
   void _mensaje(String texto) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(texto)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(texto)));
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: Text('Preparación · $_titulo'),
-          actions: [
-            IconButton(
-              tooltip: 'Actualizar',
-              onPressed: _cargando ? null : _cargar,
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
+    appBar: AppBar(
+      title: Text('Preparación · $_titulo'),
+      actions: [
+        IconButton(
+          tooltip: 'Actualizar',
+          onPressed: _cargando ? null : _cargar,
+          icon: const Icon(Icons.refresh),
         ),
-        body: _cargando
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_error!, textAlign: TextAlign.center),
-                          const SizedBox(height: 12),
-                          FilledButton(
-                            onPressed: _cargar,
-                            child: const Text('Reintentar'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : _miembros.isEmpty
-                    ? const Center(child: Text('No hay integrantes para mostrar.'))
-                    : ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: [
-                          Text(
-                            _puedeGestionar
-                                ? 'Asigna solistas o partes y marca quién ya está listo para cantar.'
-                                : 'Esta es tu parte y tu estado de preparación para la canción.',
-                          ),
-                          const SizedBox(height: 12),
-                          for (final miembro in _miembros)
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      miembro['nombre'] as String,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    if (_puedeGestionar)
-                                      DropdownButtonFormField<String>(
-                                        initialValue: miembro['parte'] as String,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Parte asignada',
-                                          border: OutlineInputBorder(),
-                                        ),
-                                        items: _partes
-                                            .map((parte) => DropdownMenuItem(
-                                                  value: parte,
-                                                  child: Text(_nombres[parte]!),
-                                                ))
-                                            .toList(),
-                                        onChanged: _guardando
-                                            ? null
-                                            : (parte) {
-                                                if (parte != null) {
-                                                  _guardarParte(miembro, parte);
-                                                }
-                                              },
-                                      )
-                                    else
-                                      Text(
-                                        'Parte: ${_nombres[miembro['parte']]}',
-                                      ),
-                                    const SizedBox(height: 8),
-                                    if (_puedeGestionar &&
-                                        miembro['parte'] != 'sin_asignar')
-                                      DropdownButtonFormField<String>(
-                                        initialValue: miembro['estado'] as String,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Preparación',
-                                          border: OutlineInputBorder(),
-                                        ),
-                                        items: _estados
-                                            .map((estado) => DropdownMenuItem(
-                                                  value: estado,
-                                                  child: Text(_nombres[estado]!),
-                                                ))
-                                            .toList(),
-                                        onChanged: _guardando
-                                            ? null
-                                            : (estado) {
-                                                if (estado != null) {
-                                                  _guardarEstado(miembro, estado);
-                                                }
-                                              },
-                                      )
-                                    else if (!_puedeGestionar)
-                                      Text(
-                                        'Preparación: ${_nombres[miembro['estado']]}',
-                                      ),
-                                  ],
-                                ),
-                              ),
+      ],
+    ),
+    body: _cargando
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_error!, textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _cargar,
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : _miembros.isEmpty
+        ? const Center(child: Text('No hay integrantes para mostrar.'))
+        : ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                _puedeGestionar
+                    ? 'Asigna solistas e instrumentos y marca quién ya está preparado.'
+                    : 'Esta es tu parte y tu estado de preparación para la canción.',
+              ),
+              const SizedBox(height: 12),
+              for (final miembro in _miembros)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          miembro['nombre'] as String,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        if (_puedeGestionar)
+                          DropdownButtonFormField<String>(
+                            initialValue: miembro['parte'] as String,
+                            decoration: const InputDecoration(
+                              labelText: 'Parte asignada',
+                              border: OutlineInputBorder(),
                             ),
-                        ],
-                      ),
-      );
+                            items: _partes
+                                .map(
+                                  (parte) => DropdownMenuItem(
+                                    value: parte,
+                                    child: Text(_nombres[parte]!),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: _guardando
+                                ? null
+                                : (parte) {
+                                    if (parte != null) {
+                                      _guardarParte(miembro, parte);
+                                    }
+                                  },
+                          )
+                        else
+                          Text('Parte: ${_nombres[miembro['parte']]}'),
+                        const SizedBox(height: 8),
+                        if (_puedeGestionar &&
+                            miembro['parte'] != 'sin_asignar')
+                          DropdownButtonFormField<String>(
+                            initialValue: miembro['estado'] as String,
+                            decoration: const InputDecoration(
+                              labelText: 'Preparación',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: _estados
+                                .map(
+                                  (estado) => DropdownMenuItem(
+                                    value: estado,
+                                    child: Text(_nombres[estado]!),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: _guardando
+                                ? null
+                                : (estado) {
+                                    if (estado != null) {
+                                      _guardarEstado(miembro, estado);
+                                    }
+                                  },
+                          )
+                        else if (!_puedeGestionar)
+                          Text('Preparación: ${_nombres[miembro['estado']]}'),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+  );
 }

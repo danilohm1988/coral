@@ -35,8 +35,11 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   List<Map<String, dynamic>> _membresias = [];
   Map<String, dynamic>? _membresiaElegida;
   List<Map<String, dynamic>> _preguntas = [];
+  Map<String, String> _nombresAfinidad = {};
+  Map<String, int> _ordenAreasAfinidad = {};
 
   String? _evaluacionId;
+  bool _evaluacionFinalizada = false;
   List<Map<String, dynamic>> _resultados = [];
   bool _resultadosDisponibles = false;
 
@@ -81,17 +84,17 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       // La membresía activa identifica el contexto organizacional del intento.
       final membresiasRaw = await _supabase
           .from('organizacion_miembros')
-          .select('id, organizacion_id, usuario_id, estado')
+          .select('id, organizacion_id, usuario_id, estado, rol, organizaciones(id, nombre)')
           .eq('usuario_id', user.id)
           .eq('estado', 'activo');
 
-      _membresias = List<Map<String, dynamic>>.from(membresiasRaw);
+      _membresias = List<Map<String, dynamic>>.from(membresiasRaw)
+          .where((m) => m['rol']?.toString().toLowerCase() != 'propietario')
+          .toList();
 
       if (_membresias.isEmpty) {
-        throw Exception(
-          'Tu usuario no tiene una membresía activa. '
-          'Solicita al administrador que revise tu acceso a la organización.',
-        );
+        if (mounted) context.go('/inicio');
+        return;
       }
 
       // Si hay más de una membresía activa, el usuario elige; no se escoge
@@ -128,14 +131,23 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
               .limit(1)
               .maybeSingle();
 
+    final organizacionId = _membresiaElegida?['organizacion_id']?.toString();
+    _nombresAfinidad = {};
+    if (organizacionId != null) {
+      final areas = await _supabase.from('cuestionario_areas_servicio')
+          .select('codigo, nombre, orden').eq('organizacion_id', organizacionId)
+          .order('orden');
+      _nombresAfinidad = {
+        for (final area in areas as List)
+          area['codigo'].toString(): area['nombre'].toString(),
+      };
+      _ordenAreasAfinidad = {
+        for (final area in areas as List)
+          area['codigo'].toString(): (area['orden'] as num?)?.toInt() ?? 999,
+      };
+    }
     final version = pendiente == null
-        ? await _supabase
-              .from('cuestionario_versiones')
-              .select('id, numero_version, nombre, estado, cantidad_preguntas')
-              .eq('estado', 'publicada')
-              .order('numero_version', ascending: false)
-              .limit(1)
-              .maybeSingle()
+        ? await _versionPublicadaOrganizacion(organizacionId)
         : await _supabase
               .from('cuestionario_versiones')
               .select('id, numero_version, nombre, estado, cantidad_preguntas')
@@ -153,7 +165,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         .select(
           'id, version_id, numero, bloque, texto, tipo, obligatoria, '
           'configuracion, cuestionario_opciones('
-          'id, pregunta_id, codigo, texto, orden, activa)',
+          'id, pregunta_id, codigo, texto, orden, activa, puntuaciones)',
         )
         .eq('version_id', _versionId)
         .order('numero');
@@ -174,6 +186,35 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         return pregunta;
       }),
     );
+    for (final pregunta in preguntas) {
+      final opciones = (pregunta['opciones'] as List? ?? const [])
+          .where((opcion) => opcion['activa'] == true);
+      var mejorCodigo = '';
+      var mayorPuntaje = 0.0;
+      for (final codigo in _nombresAfinidad.keys) {
+        final puntajes = opciones.map((opcion) {
+          final pesos = opcion['puntuaciones'] as Map? ?? const {};
+          return (pesos[codigo] as num?)?.toDouble() ?? 0;
+        }).toList();
+        final total = pregunta['tipo'] == 'seleccion_multiple'
+            ? puntajes.fold<double>(0, (suma, valor) => suma + valor)
+            : puntajes.fold<double>(0, (mayor, valor) => valor > mayor ? valor : mayor);
+        if (total > mayorPuntaje) {
+          mejorCodigo = codigo;
+          mayorPuntaje = total;
+        }
+      }
+      pregunta['bloque'] = mejorCodigo.isEmpty ? 'general' : mejorCodigo;
+    }
+    preguntas.sort((a, b) {
+      final areaA = a['bloque']?.toString() ?? 'general';
+      final areaB = b['bloque']?.toString() ?? 'general';
+      final ordenA = _ordenAreasAfinidad[areaA] ?? 100000;
+      final ordenB = _ordenAreasAfinidad[areaB] ?? 100000;
+      final porArea = ordenA.compareTo(ordenB);
+      if (porArea != 0) return porArea;
+      return (a['numero'] as num).compareTo(b['numero'] as num);
+    });
 
     if (preguntas.isEmpty) {
       throw Exception(
@@ -193,6 +234,31 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
     }
 
     _preguntas = preguntas;
+  }
+
+  Future<Map<String, dynamic>?> _versionPublicadaOrganizacion(
+    String? organizacionId,
+  ) async {
+    if (organizacionId != null) {
+      final propia = await _supabase
+          .from('cuestionario_versiones')
+          .select('id, numero_version, nombre, estado, cantidad_preguntas')
+          .eq('organizacion_id', organizacionId)
+          .eq('estado', 'publicada')
+          .order('numero_version', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (propia != null) return Map<String, dynamic>.from(propia);
+    }
+    final base = await _supabase
+        .from('cuestionario_versiones')
+        .select('id, numero_version, nombre, estado, cantidad_preguntas')
+        .isFilter('organizacion_id', null)
+        .eq('estado', 'publicada')
+        .order('numero_version', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    return base == null ? null : Map<String, dynamic>.from(base);
   }
 
   /// Recupera el intento pendiente y todas las respuestas confirmadas en Supabase.
@@ -294,7 +360,12 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   /// sobrescribiendo una selección más reciente.
   Future<void> _encolarGuardado(Map<String, dynamic> pregunta) {
     final preguntaId = pregunta['id'] as String;
+    if (_evaluacionFinalizada) {
+      _preguntasPendientesGuardar.remove(preguntaId);
+      return Future<void>.value();
+    }
     final siguiente = _colaGuardado.catchError((_) {}).then((_) async {
+      if (_evaluacionFinalizada) return;
       await _crearEvaluacionSiHaceFalta();
       await _guardarRespuestaPregunta(pregunta);
       _preguntasPendientesGuardar.remove(preguntaId);
@@ -304,23 +375,28 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   }
 
   void _programarGuardado(Map<String, dynamic> pregunta) {
-    if (_restaurando || (_evaluacionId == null && !_tieneRespuesta(pregunta))) {
+    if (_evaluacionFinalizada ||
+        _restaurando ||
+        (_evaluacionId == null && !_tieneRespuesta(pregunta))) {
       return;
     }
     _preguntasPendientesGuardar[pregunta['id'] as String] = pregunta;
     _temporizadorTexto?.cancel();
     _temporizadorTexto = Timer(const Duration(milliseconds: 650), () {
       _encolarGuardado(pregunta).catchError((error) {
-        if (mounted) {
+        _comprobarSiYaFinalizo().then((yaFinalizo) {
+          if (!yaFinalizo && mounted) {
           _mostrarMensaje(
             'No se pudo guardar automáticamente. Se intentará de nuevo al continuar. ${_mensajeError(error)}',
           );
-        }
+          }
+        });
       });
     });
   }
 
   Future<void> _vaciarGuardadosPendientes() async {
+    if (_evaluacionFinalizada) return;
     _temporizadorTexto?.cancel();
 
     final pagina = _preguntas.isEmpty
@@ -354,6 +430,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
 
     try {
       _evaluacionId = null;
+      _evaluacionFinalizada = false;
       _opcionesSeleccionadas.clear();
       _respuestasTexto.clear();
       _preguntasPendientesGuardar.clear();
@@ -503,9 +580,11 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       }
     } on PostgrestException catch (e) {
       if (!mounted) return;
+      if (await _comprobarSiYaFinalizo()) return;
       _mostrarMensaje('No se pudo guardar la respuesta: ${e.message}');
     } catch (e) {
       if (!mounted) return;
+      if (await _comprobarSiYaFinalizo()) return;
       _mostrarMensaje('No se pudo continuar: ${_mensajeError(e)}');
     } finally {
       if (mounted) setState(() => _guardando = false);
@@ -513,6 +592,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   }
 
   Future<void> _guardarRespuestaPregunta(Map<String, dynamic> pregunta) async {
+    if (_evaluacionFinalizada) return;
     final preguntaId = pregunta['id'] as String;
     final tipo = pregunta['tipo'] as String;
 
@@ -559,6 +639,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       'coral_finalizar_evaluacion_cuestionario',
       params: {'p_evaluacion_id': _evaluacionId},
     );
+    _evaluacionFinalizada = true;
+    _temporizadorTexto?.cancel();
+    _preguntasPendientesGuardar.clear();
 
     final keyProgreso = _claveProgreso;
     if (keyProgreso != null) {
@@ -593,6 +676,26 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
 
     if (!mounted) return;
     context.go('/home');
+  }
+
+  Future<bool> _comprobarSiYaFinalizo() async {
+    final evaluacionId = _evaluacionId;
+    if (evaluacionId == null) return false;
+    try {
+      final evaluacion = await _supabase
+          .from('cuestionario_evaluaciones')
+          .select('estado')
+          .eq('id', evaluacionId)
+          .maybeSingle();
+      if (evaluacion?['estado'] != 'completada') return false;
+      _evaluacionFinalizada = true;
+      _temporizadorTexto?.cancel();
+      _preguntasPendientesGuardar.clear();
+      if (mounted) context.go('/home');
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   String _mensajeError(Object error) {
@@ -638,6 +741,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   }
 
   String _nombreBloque(String bloque) {
+    final area = _nombresAfinidad[bloque];
+    if (area != null) return area;
+    if (bloque == 'general') return 'Disponibilidad y preguntas generales';
     switch (bloque) {
       case 'disponibilidad':
         return 'DISPONIBILIDAD';
@@ -826,7 +932,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
               ),
               const SizedBox(height: 24),
               Text(
-                'PREGUNTA ${pregunta['numero']} DE $_totalPreguntas',
+                'PREGUNTA ${index + 1} DE $_totalPreguntas',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: colorPrimario,
@@ -1010,6 +1116,10 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
               const SizedBox(height: 22),
               ..._membresias.map((membresia) {
                 final orgId = membresia['organizacion_id'].toString();
+                final organizacion = membresia['organizaciones'];
+                final nombreOrganizacion = organizacion is Map
+                    ? organizacion['nombre']?.toString()
+                    : null;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: OutlinedButton(
@@ -1020,7 +1130,11 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
                       padding: const EdgeInsets.all(16),
                       alignment: Alignment.centerLeft,
                     ),
-                    child: Text('Organización $orgId'),
+                    child: Text(
+                      nombreOrganizacion == null || nombreOrganizacion.isEmpty
+                          ? 'Organización $orgId'
+                          : nombreOrganizacion,
+                    ),
                   ),
                 );
               }),
@@ -1067,9 +1181,11 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   }
 
   String _nombreAfinidad(String codigo) {
+    final personalizado = _nombresAfinidad[codigo];
+    if (personalizado != null) return personalizado;
     switch (codigo) {
       case 'ALB':
-        return 'Coro y música';
+        return 'Dirección del coral';
       case 'EVA':
         return 'Evangelismo';
       case 'LOG':
@@ -1078,8 +1194,6 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         return 'Cultos familiares';
       case 'ADM':
         return 'Multimedia';
-      case 'CUI':
-        return 'Cocina';
       default:
         return 'Afinidad $codigo';
     }

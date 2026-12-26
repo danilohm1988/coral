@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -28,6 +30,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   bool _guardando = false;
   bool _puedeEditar = false;
   bool _puedeAprobar = false;
+  bool _esPrimerLider = false;
   String? _error;
   List<Map<String, dynamic>> _actas = [];
   List<Map<String, dynamic>> _acuerdos = [];
@@ -35,6 +38,8 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   List<Map<String, dynamic>> _historial = [];
   List<Map<String, dynamic>> _directiva = [];
   List<Map<String, dynamic>> _informesCargos = [];
+  List<Map<String, dynamic>> _asistencias = [];
+  List<Map<String, dynamic>> _firmas = [];
 
   @override
   void initState() {
@@ -66,6 +71,16 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   String _horaSql(TimeOfDay value) =>
       '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}:00';
 
+  List<Map<String, dynamic>> _informesPendientes(
+    List<Map<String, dynamic>> informes,
+  ) {
+    final recibidos = informes.map((fila) => fila['cargo_id'].toString()).toSet();
+    return _directiva.where((cargo) =>
+      cargo['miembro_id'] != null &&
+      !recibidos.contains(cargo['cargo_id'].toString())
+    ).toList();
+  }
+
   Future<void> _cargar() async {
     setState(() {
       _cargando = true;
@@ -90,6 +105,10 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                 params: {'p_organizacion_id': widget.organizacionId},
               )
               as bool;
+      final esPrimerLider = await _db.rpc(
+            'coral_es_primer_lider_org',
+            params: {'p_organizacion_id': widget.organizacionId},
+          ) as bool;
       final directiva = List<Map<String, dynamic>>.from(
         await _db.rpc(
               'coral_secretaria_lista_directiva',
@@ -114,6 +133,8 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       var adjuntos = <Map<String, dynamic>>[];
       var historial = <Map<String, dynamic>>[];
       var informesCargos = <Map<String, dynamic>>[];
+      var asistencias = <Map<String, dynamic>>[];
+      var firmas = <Map<String, dynamic>>[];
       if (ids.isNotEmpty) {
         acuerdos = List<Map<String, dynamic>>.from(
           await _db
@@ -150,6 +171,19 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
               .eq('organizacion_id', widget.organizacionId)
               .order('enviado_en'),
         );
+        asistencias = List<Map<String, dynamic>>.from(
+          await _db
+              .from('organizacion_acta_asistencias')
+              .select('id, acta_id, cargo_id, miembro_id, cargo_nombre, miembro_nombre, estado, motivo')
+              .eq('organizacion_id', widget.organizacionId),
+        );
+        firmas = List<Map<String, dynamic>>.from(
+          await _db
+              .from('organizacion_acta_firmas')
+              .select('id, acta_id, rol_firmante, firmante_id, nombre_firmante, storage_path, firmada_en')
+              .eq('organizacion_id', widget.organizacionId)
+              .order('firmada_en'),
+        );
       }
       if (!mounted) return;
       setState(() {
@@ -158,9 +192,12 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
         _adjuntos = adjuntos;
         _historial = historial;
         _informesCargos = informesCargos;
+        _asistencias = asistencias;
+        _firmas = firmas;
         _directiva = directiva;
         _puedeEditar = puedeEditar;
         _puedeAprobar = puedeAprobar;
+        _esPrimerLider = esPrimerLider;
         _cargando = false;
       });
     } catch (e) {
@@ -188,10 +225,26 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
     final directivaOcupada = _directiva
         .where((cargo) => cargo['miembro_id'] != null)
         .toList();
-    final asistentesDirectiva = directivaOcupada
-        .where((cargo) => asistentesGuardados.contains(etiqueta(cargo)))
-        .map((cargo) => cargo['cargo_id'].toString())
-        .toSet();
+    final asistenciasGuardadas = _asistencias
+        .where((fila) => fila['acta_id']?.toString() == acta?['id']?.toString())
+        .toList();
+    final estadosAsistencia = <String, String>{};
+    final motivosAsistencia = <String, String>{};
+    for (final cargo in directivaOcupada) {
+      final id = cargo['cargo_id'].toString();
+      final guardada = asistenciasGuardadas.where(
+        (fila) => fila['cargo_id']?.toString() == id,
+      );
+      if (guardada.isNotEmpty) {
+        estadosAsistencia[id] = guardada.first['estado']?.toString() ?? 'sin_registro';
+        motivosAsistencia[id] = guardada.first['motivo']?.toString() ?? '';
+      } else {
+        estadosAsistencia[id] = asistentesGuardados.contains(etiqueta(cargo))
+            ? 'presente'
+            : 'sin_registro';
+        motivosAsistencia[id] = '';
+      }
+    }
     final asistentesOtros = TextEditingController(
       text: asistentesGuardados
           .where(
@@ -231,9 +284,11 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          constraints: const BoxConstraints(maxWidth: 560),
           title: Text(acta == null ? 'Nueva acta' : 'Editar borrador'),
           content: SizedBox(
-            width: 560,
+            width: double.maxFinite,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -324,24 +379,49 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                         'Marca el cargo y nombre de cada persona presente.',
                       ),
                     ),
-                    ...directivaOcupada.map(
-                      (cargo) => CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: asistentesDirectiva.contains(
-                          cargo['cargo_id'].toString(),
+                    ...directivaOcupada.map((cargo) {
+                      final id = cargo['cargo_id'].toString();
+                      final estado = estadosAsistencia[id] ?? 'sin_registro';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(cargo['cargo_nombre'].toString(),
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text(cargo['persona_nombre'].toString()),
+                            const SizedBox(height: 4),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey('asistencia_${id}_$estado'),
+                              isExpanded: true,
+                              initialValue: estado,
+                              decoration: const InputDecoration(labelText: 'Asistencia'),
+                              items: const [
+                                DropdownMenuItem(value: 'sin_registro', child: Text('Sin registrar')),
+                                DropdownMenuItem(value: 'presente', child: Text('Presente')),
+                                DropdownMenuItem(value: 'ausente', child: Text('Ausente')),
+                                DropdownMenuItem(value: 'justificada', child: Text('Ausencia justificada')),
+                              ],
+                              onChanged: (value) => refresh(() {
+                                estadosAsistencia[id] = value ?? 'sin_registro';
+                              }),
+                            ),
+                            if (estado == 'justificada')
+                              TextFormField(
+                                key: ValueKey('motivo_$id'),
+                                initialValue: motivosAsistencia[id],
+                                maxLength: 1000,
+                                minLines: 1,
+                                maxLines: 3,
+                                decoration: const InputDecoration(
+                                  labelText: 'Motivo de la ausencia',
+                                ),
+                                onChanged: (value) => motivosAsistencia[id] = value,
+                              ),
+                          ],
                         ),
-                        title: Text(cargo['cargo_nombre'].toString()),
-                        subtitle: Text(cargo['persona_nombre'].toString()),
-                        onChanged: (marcado) => refresh(() {
-                          final id = cargo['cargo_id'].toString();
-                          if (marcado == true) {
-                            asistentesDirectiva.add(id);
-                          } else {
-                            asistentesDirectiva.remove(id);
-                          }
-                        }),
-                      ),
-                    ),
+                      );
+                    }),
                   ],
                   TextField(
                     controller: asistentesOtros,
@@ -422,6 +502,20 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       ordenDia.dispose();
       return;
     }
+    final motivoInvalido = directivaOcupada.any((cargo) {
+      final id = cargo['cargo_id'].toString();
+      return estadosAsistencia[id] == 'justificada' &&
+          (motivosAsistencia[id]?.trim().length ?? 0) < 3;
+    });
+    if (motivoInvalido) {
+      _mensaje('Escribe el motivo de cada ausencia justificada.');
+      titulo.dispose();
+      lugar.dispose();
+      asistentesOtros.dispose();
+      desarrollo.dispose();
+      ordenDia.dispose();
+      return;
+    }
     final uid = _db.auth.currentUser?.id;
     if (uid == null) {
       titulo.dispose();
@@ -447,7 +541,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
           ...directivaOcupada
               .where(
                 (cargo) =>
-                    asistentesDirectiva.contains(cargo['cargo_id'].toString()),
+                    estadosAsistencia[cargo['cargo_id'].toString()] == 'presente',
               )
               .map(etiqueta),
           ...asistentesOtros.text
@@ -460,17 +554,50 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
         'actualizado_por': uid,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
+      late final String actaId;
       if (acta == null) {
-        await _db.from('organizacion_actas').insert({
-          ...data,
-          'organizacion_id': widget.organizacionId,
-          'creado_por': uid,
-        });
+        final creada = await _db
+            .from('organizacion_actas')
+            .insert({
+              ...data,
+              'organizacion_id': widget.organizacionId,
+              'creado_por': uid,
+            })
+            .select('id')
+            .single();
+        actaId = creada['id'].toString();
       } else {
-        await _db
+        final actualizada = await _db
             .from('organizacion_actas')
             .update(data)
-            .eq('id', acta['id'].toString());
+            .eq('id', acta['id'].toString())
+            .select('id')
+            .single();
+        actaId = actualizada['id'].toString();
+      }
+      final filasAsistencia = directivaOcupada.map((cargo) {
+        final cargoId = cargo['cargo_id'].toString();
+        final estado = estadosAsistencia[cargoId] ?? 'sin_registro';
+        return {
+          'organizacion_id': widget.organizacionId,
+          'acta_id': actaId,
+          'cargo_id': cargoId,
+          'miembro_id': cargo['miembro_id'].toString(),
+          'cargo_nombre': cargo['cargo_nombre'].toString(),
+          'miembro_nombre': cargo['persona_nombre'].toString(),
+          'estado': estado,
+          'motivo': estado == 'justificada'
+              ? motivosAsistencia[cargoId]?.trim()
+              : null,
+          'actualizado_por': uid,
+          'actualizado_en': DateTime.now().toUtc().toIso8601String(),
+        };
+      }).toList();
+      if (filasAsistencia.isNotEmpty) {
+        await _db.from('organizacion_acta_asistencias').upsert(
+              filasAsistencia,
+              onConflict: 'acta_id,cargo_id',
+            );
       }
       await _cargar();
       _mensaje('Acta guardada como borrador.');
@@ -728,12 +855,16 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   }
 
   Future<void> _aprobar(Map<String, dynamic> acta) async {
+    final informes = _informesCargos
+        .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+        .toList();
+    final pendientes = _informesPendientes(informes);
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Aprobar acta'),
-        content: const Text(
-          'El acta quedará archivada y ya no se podrá editar. Revisa asistentes, temas y acuerdos antes de aprobar.',
+        content: Text(
+          '${pendientes.isEmpty ? 'Todos los cargos ocupados ya enviaron su informe.' : 'Faltan ${pendientes.length} informes: ${pendientes.map((cargo) => cargo['cargo_nombre']).join(', ')}.'}\n\nEl acta quedará archivada y ya no se podrá editar. Revisa asistentes, temas y acuerdos antes de aprobar.',
         ),
         actions: [
           TextButton(
@@ -742,7 +873,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Aprobar y archivar'),
+            child: Text(pendientes.isEmpty ? 'Aprobar y archivar' : 'Aprobar igualmente'),
           ),
         ],
       ),
@@ -763,6 +894,156 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
     }
   }
 
+  Future<Uint8List?> _capturarFirma(String rol) async {
+    final trazos = <List<Offset>>[];
+    final tamano = await showDialog<Size>(
+      context: context,
+      builder: (dialogContext) {
+        final media = MediaQuery.of(dialogContext);
+        final ancho = (media.size.width - 56).clamp(240.0, 460.0).toDouble();
+        final alto = (media.size.height - media.viewInsets.bottom - 220)
+            .clamp(100.0, 180.0)
+            .toDouble();
+        return StatefulBuilder(
+          builder: (context, refresh) => AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            title: Text('Firmar como ${rol == 'lider' ? 'Líder' : 'Secretaría'}'),
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: ancho,
+                child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Dibuja tu firma en el recuadro.'),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: ancho,
+                    height: alto,
+                    child: GestureDetector(
+                      onPanStart: (event) => refresh(() => trazos.add([event.localPosition])),
+                      onPanUpdate: (event) => refresh(() => trazos.last.add(event.localPosition)),
+                      onPanEnd: (_) => refresh(() {}),
+                      child: CustomPaint(
+                        painter: _FirmaPainter(trazos),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => refresh(trazos.clear),
+                      icon: const Icon(Icons.backspace_outlined),
+                      label: const Text('Borrar'),
+                    ),
+                  ),
+                ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: trazos.isEmpty
+                    ? null
+                    : () => Navigator.pop(dialogContext, Size(ancho, alto)),
+                child: const Text('Continuar'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (tamano == null || trazos.isEmpty) return null;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawColor(Colors.white, BlendMode.src);
+    final paint = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final trazo in trazos) {
+      if (trazo.isEmpty) continue;
+      if (trazo.length == 1) {
+        canvas.drawCircle(trazo.single, 1.25, paint..style = PaintingStyle.fill);
+        paint.style = PaintingStyle.stroke;
+        continue;
+      }
+      final path = Path()..moveTo(trazo.first.dx, trazo.first.dy);
+      for (final punto in trazo.skip(1)) {
+        path.lineTo(punto.dx, punto.dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+    final imagen = await recorder.endRecording().toImage(
+          tamano.width.ceil(),
+          tamano.height.ceil(),
+        );
+    final datos = await imagen.toByteData(format: ui.ImageByteFormat.png);
+    imagen.dispose();
+    return datos?.buffer.asUint8List();
+  }
+
+  Future<void> _firmarActa(Map<String, dynamic> acta, String rol) async {
+    final usuario = _db.auth.currentUser;
+    if (usuario == null) {
+      _mensaje('La sesión terminó. Inicia sesión nuevamente.');
+      return;
+    }
+    final bytes = await _capturarFirma(rol);
+    if (bytes == null || bytes.isEmpty) return;
+    setState(() => _guardando = true);
+    final path = '${widget.organizacionId}/${acta['id']}/$rol/${usuario.id}/firma.png';
+    try {
+      Map<String, dynamic>? perfil;
+      try {
+        perfil = await _db
+            .from('perfiles_miembros')
+            .select('nombre_completo')
+            .eq('usuario_id', usuario.id)
+            .maybeSingle();
+      } catch (_) {
+        perfil = null;
+      }
+      final nombre = perfil?['nombre_completo']?.toString().trim();
+      final candidato = nombre?.isNotEmpty == true
+          ? nombre!
+          : usuario.email?.split('@').first ?? '';
+      final nombreFirmante = candidato.trim().length >= 2
+          ? candidato.trim()
+          : (rol == 'lider' ? 'Líder' : 'Secretaría');
+      await _db.storage.from('coral_firmas_actas').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/png'),
+          );
+      await _db.from('organizacion_acta_firmas').insert({
+        'organizacion_id': widget.organizacionId,
+        'acta_id': acta['id'],
+        'rol_firmante': rol,
+        'firmante_id': usuario.id,
+        'nombre_firmante': nombreFirmante,
+        'storage_path': path,
+      });
+      await _cargar();
+      _mensaje('Firma de ${rol == 'lider' ? 'Líder' : 'Secretaría'} guardada.');
+    } catch (e) {
+      try {
+        await _db.storage.from('coral_firmas_actas').remove([path]);
+      } catch (_) {}
+      _mensaje('No se pudo guardar la firma: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
   Future<void> _exportarPdf(Map<String, dynamic> acta) async {
     try {
       final acuerdos = _acuerdos
@@ -771,6 +1052,49 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       final informes = _informesCargos
           .where((i) => i['acta_id'].toString() == acta['id'].toString())
           .toList();
+      final pendientes = _informesPendientes(informes);
+      final asistencias = _asistencias
+          .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+          .toList();
+      final firmas = _firmas
+          .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+          .toList();
+
+      Future<Uint8List?> cargarImagenFirma(String rol) async {
+        final firma = firmas.where((fila) => fila['rol_firmante'] == rol);
+        if (firma.isEmpty) return null;
+        try {
+          return await _db.storage
+              .from('coral_firmas_actas')
+              .download(firma.first['storage_path'].toString());
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final imagenSecretaria = await cargarImagenFirma('secretaria');
+      final imagenLider = await cargarImagenFirma('lider');
+      pw.Widget bloqueFirma(String rol, Uint8List? imagen) {
+        final firma = firmas.where((fila) => fila['rol_firmante'] == rol);
+        final registro = firma.isEmpty ? null : firma.first;
+        return pw.Column(
+          children: [
+            if (imagen != null)
+              pw.Image(pw.MemoryImage(imagen), height: 46, fit: pw.BoxFit.contain)
+            else
+              pw.SizedBox(height: 46),
+            pw.Container(height: 1, color: PdfColors.black),
+            pw.SizedBox(height: 5),
+            pw.Text(rol == 'lider' ? 'Líder' : 'Secretaría'),
+            if (registro != null)
+              pw.Text(
+                '${registro['nombre_firmante']} · ${_fecha(registro['firmada_en'])}',
+                textAlign: pw.TextAlign.center,
+                style: const pw.TextStyle(fontSize: 8),
+              ),
+          ],
+        );
+      }
       final fontRegular = await PdfGoogleFonts.notoSansRegular();
       final fontBold = await PdfGoogleFonts.notoSansBold();
       final doc = pw.Document(
@@ -810,6 +1134,24 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                   ? acta['asistentes'].toString()
                   : 'Sin asistentes registrados',
             ),
+            pw.SizedBox(height: 8),
+            pw.Text(
+              'Registro de asistencia de la directiva',
+              style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+            ),
+            if (asistencias.isEmpty) pw.Text('Sin registro detallado de asistencia.'),
+            ...asistencias.map((fila) {
+              final estado = switch (fila['estado']?.toString()) {
+                'presente' => 'Presente',
+                'ausente' => 'Ausente',
+                'justificada' => 'Ausencia justificada',
+                _ => 'Sin registrar',
+              };
+              final motivo = fila['motivo']?.toString().trim() ?? '';
+              return pw.Text(
+                '${fila['cargo_nombre']}: ${fila['miembro_nombre']} — $estado${motivo.isEmpty ? '' : ' — $motivo'}',
+              );
+            }),
             pw.SizedBox(height: 12),
             pw.Text(
               'Orden del día',
@@ -836,6 +1178,12 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
               ),
               pw.Text(informe['contenido'].toString()),
             ]),
+            pw.SizedBox(height: 6),
+            pw.Text(
+              pendientes.isEmpty
+                  ? 'Seguimiento: todos los cargos ocupados enviaron su informe.'
+                  : 'Informes pendientes: ${pendientes.map((cargo) => cargo['cargo_nombre']).join(', ')}.',
+            ),
             pw.SizedBox(height: 12),
             pw.Text(
               'Acuerdos y seguimiento',
@@ -867,23 +1215,11 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
             pw.Row(
               children: [
                 pw.Expanded(
-                  child: pw.Column(
-                    children: [
-                      pw.Container(height: 1, color: PdfColors.black),
-                      pw.SizedBox(height: 5),
-                      pw.Text('Secretaría'),
-                    ],
-                  ),
+                  child: bloqueFirma('secretaria', imagenSecretaria),
                 ),
                 pw.SizedBox(width: 36),
                 pw.Expanded(
-                  child: pw.Column(
-                    children: [
-                      pw.Container(height: 1, color: PdfColors.black),
-                      pw.SizedBox(height: 5),
-                      pw.Text('Líder'),
-                    ],
-                  ),
+                  child: bloqueFirma('lider', imagenLider),
                 ),
               ],
             ),
@@ -991,6 +1327,22 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
               final informes = _informesCargos
                   .where((i) => i['acta_id'].toString() == acta['id'].toString())
                   .toList();
+              final actaAsistencias = _asistencias
+                  .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+                  .toList();
+              final firmasActa = _firmas
+                  .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+                  .toList();
+              final recibidosIds = informes
+                  .map((fila) => fila['cargo_id'].toString())
+                  .toSet();
+              final totalCargosOcupados = _directiva
+                  .where((cargo) => cargo['miembro_id'] != null)
+                  .length;
+              final totalInformesRecibidos = _directiva
+                  .where((cargo) => cargo['miembro_id'] != null &&
+                      recibidosIds.contains(cargo['cargo_id'].toString()))
+                  .length;
               final borrador = acta['estado'] == 'borrador';
               return Card(
                 child: ExpansionTile(
@@ -1011,6 +1363,66 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                         child: Text(
                           'Asistentes\n${acta['asistentes']?.toString().trim().isNotEmpty == true ? acta['asistentes'] : 'Sin asistentes registrados'}\n\nOrden del día\n${acta['orden_dia'] ?? 'Sin orden del día'}\n\nTemas tratados\n${acta['desarrollo']}${acta['fecha_consenso'] == null ? '' : '\n\nFecha de consenso con la directiva\n${_fecha(acta['fecha_consenso'])}'}',
                         ),
+                      ),
+                    ),
+                    if (_directiva.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Seguimiento de informes: $totalInformesRecibidos/$totalCargosOcupados recibidos',
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _directiva.map((cargo) {
+                                final ocupado = cargo['miembro_id'] != null;
+                                final recibido = ocupado && recibidosIds.contains(cargo['cargo_id'].toString());
+                                final estado = !ocupado
+                                    ? 'Vacante'
+                                    : recibido
+                                        ? 'Recibido'
+                                        : 'Pendiente';
+                                return Chip(
+                                  avatar: Icon(
+                                    !ocupado
+                                        ? Icons.person_off_outlined
+                                        : recibido
+                                            ? Icons.check_circle_outline
+                                            : Icons.schedule_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text('${cargo['cargo_nombre']} · ${cargo['persona_nombre']} · $estado'),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Asistencia de directiva',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          if (actaAsistencias.isEmpty)
+                            const Text('Sin registro de asistencia por cargo.'),
+                          ...actaAsistencias.map((fila) {
+                            final estado = switch (fila['estado']?.toString()) {
+                              'presente' => 'Presente',
+                              'ausente' => 'Ausente',
+                              'justificada' => 'Ausencia justificada',
+                              _ => 'Sin registrar',
+                            };
+                            final motivo = fila['motivo']?.toString().trim() ?? '';
+                            return Text('• ${fila['cargo_nombre']}: ${fila['miembro_nombre']} — $estado${motivo.isEmpty ? '' : ' — $motivo'}');
+                          }),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -1062,6 +1474,51 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                         ],
                       ),
                     ),
+                    if (!borrador) ...[
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('Firmas electrónicas',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                      for (final rol in const ['secretaria', 'lider'])
+                        Builder(builder: (context) {
+                          final firma = firmasActa.where(
+                            (fila) => fila['rol_firmante'] == rol,
+                          );
+                          if (firma.isNotEmpty) {
+                            final guardada = firma.first;
+                            return ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.draw_outlined),
+                              title: Text(rol == 'lider' ? 'Líder' : 'Secretaría'),
+                              subtitle: Text(
+                                '${guardada['nombre_firmante']} · ${_fecha(guardada['firmada_en'])}',
+                              ),
+                              trailing: const Icon(Icons.verified_outlined),
+                            );
+                          }
+                          final puedeFirmar = rol == 'lider'
+                              ? _esPrimerLider
+                              : _puedeEditar;
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.draw_outlined),
+                            title: Text(rol == 'lider' ? 'Firma de Líder pendiente' : 'Firma de Secretaría pendiente'),
+                            trailing: puedeFirmar
+                                ? TextButton.icon(
+                                    onPressed: _guardando
+                                        ? null
+                                        : () => _firmarActa(acta, rol),
+                                    icon: const Icon(Icons.edit_outlined),
+                                    label: const Text('Firmar'),
+                                  )
+                                : const Icon(Icons.hourglass_empty),
+                          );
+                        }),
+                    ],
                     const Padding(
                       padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
                       child: Align(
@@ -1154,4 +1611,41 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       ),
     );
   }
+}
+
+class _FirmaPainter extends CustomPainter {
+  const _FirmaPainter(this.trazos);
+
+  final List<List<Offset>> trazos;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final paint = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    for (final trazo in trazos) {
+      if (trazo.isEmpty) continue;
+      if (trazo.length == 1) {
+        canvas.drawCircle(trazo.single, 1.25, paint..style = PaintingStyle.fill);
+        paint.style = PaintingStyle.stroke;
+        continue;
+      }
+      final path = Path()..moveTo(trazo.first.dx, trazo.first.dy);
+      for (final punto in trazo.skip(1)) {
+        path.lineTo(punto.dx, punto.dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+    final border = Paint()
+      ..color = Colors.black26
+      ..style = PaintingStyle.stroke;
+    canvas.drawRect(Offset.zero & size, border);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FirmaPainter oldDelegate) => true;
 }

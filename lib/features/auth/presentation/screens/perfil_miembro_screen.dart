@@ -36,7 +36,9 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
   String? _fotoUrl;
   bool _cargando = true;
   bool _guardando = false;
+  bool _perfilExiste = false;
   String? _error;
+  String? _errorGuardado;
 
   @override
   void initState() {
@@ -51,6 +53,26 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
     try {
       final usuario = _supabase.auth.currentUser;
       if (usuario == null) throw Exception('Inicia sesión para continuar.');
+
+      final membresiaActiva = await _supabase
+          .from('organizacion_miembros')
+          .select('id')
+          .eq('usuario_id', usuario.id)
+          .eq('estado', 'activo')
+          .limit(1)
+          .maybeSingle();
+      final rolGlobal = await _supabase
+          .from('roles_globales')
+          .select('usuario_id')
+          .eq('usuario_id', usuario.id)
+          .eq('rol', 'dueno_global')
+          .eq('estado', 'activo')
+          .maybeSingle();
+      if (membresiaActiva == null && rolGlobal == null) {
+        if (mounted) context.go('/solicitar-ingreso');
+        return;
+      }
+
       final perfil = await _supabase
           .from('perfiles_miembros')
           .select()
@@ -58,6 +80,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
           .maybeSingle();
       final metadata = usuario.userMetadata ?? const <String, dynamic>{};
       if (perfil != null) {
+        _perfilExiste = true;
         _nombre.text = perfil['nombre_completo']?.toString() ?? '';
         _celular.text = perfil['celular']?.toString() ?? '';
         _whatsapp.text = perfil['whatsapp']?.toString() ?? '';
@@ -153,13 +176,27 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
 
   Future<void> _guardar() async {
     FocusScope.of(context).unfocus();
-    if (!_formKey.currentState!.validate()) return;
+    setState(() => _errorGuardado = null);
+    if (!_formKey.currentState!.validate()) {
+      setState(() => _errorGuardado = 'Revisa los campos marcados antes de guardar.');
+      return;
+    }
     if (_nacimiento == null || _asisteDesde == null || _bautizado == null) {
-      _mensaje('Completa fecha de nacimiento, asistencia y bautismo.');
+      const mensaje = 'Completa fecha de nacimiento, asistencia y bautismo.';
+      setState(() => _errorGuardado = mensaje);
+      _mensaje(mensaje);
+      return;
+    }
+    if (_distancia == null) {
+      const mensaje = 'Selecciona si vives cerca o lejos de la iglesia.';
+      setState(() => _errorGuardado = mensaje);
+      _mensaje(mensaje);
       return;
     }
     if (_bautizado == true && _bautizadoDesde == null) {
-      _mensaje('Indica desde cuándo estás bautizado.');
+      const mensaje = 'Indica desde cuándo estás bautizado.';
+      setState(() => _errorGuardado = mensaje);
+      _mensaje(mensaje);
       return;
     }
     final usuario = _supabase.auth.currentUser;
@@ -206,7 +243,9 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
       context.go('/inicio');
     } catch (e) {
       if (!mounted) return;
-      _mensaje('No se pudo guardar el perfil: $e', error: true);
+      final mensaje = 'No se pudo guardar la información: $e';
+      setState(() => _errorGuardado = mensaje);
+      _mensaje(mensaje, error: true);
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
@@ -277,7 +316,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
     }
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Completa tu perfil')),
+        appBar: AppBar(title: const Text('Completa tu información')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -294,7 +333,9 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Perfil del miembro')),
+      appBar: AppBar(
+        title: Text(_perfilExiste ? 'Mi información' : 'Completa tu información'),
+      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -304,7 +345,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
               padding: const EdgeInsets.all(20),
               children: [
                 const Text(
-                  'Antes del cuestionario, completa la información del miembro del coro.',
+                  'Completa la información para continuar y mantener tus datos actualizados.',
                   style: TextStyle(height: 1.45),
                 ),
                 const SizedBox(height: 20),
@@ -363,6 +404,9 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
                     onChanged: _guardando
                         ? null
                         : (value) => setState(() => _distancia = value),
+                    validator: (value) => value == null
+                        ? 'Selecciona una opción.'
+                        : null,
                   ),
                 ]),
                 _seccion('Contacto de emergencia', [
@@ -403,6 +447,9 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
                             _bautizado = value;
                             if (value != true) _bautizadoDesde = null;
                           }),
+                    validator: (value) => value == null
+                        ? 'Selecciona una opción.'
+                        : null,
                   ),
                   if (_bautizado == true) ...[
                     const SizedBox(height: 12),
@@ -414,6 +461,15 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
                     ),
                   ],
                 ]),
+                if (_errorGuardado != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      _errorGuardado!,
+                      style: TextStyle(color: Colors.red.shade700),
+                    ),
+                  ),
+                ],
                 FilledButton.icon(
                   onPressed: _guardando ? null : _guardar,
                   icon: _guardando
@@ -423,7 +479,13 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.arrow_forward),
-                  label: Text(_guardando ? 'Guardando...' : 'Guardar y continuar al cuestionario'),
+                  label: Text(
+                    _guardando
+                        ? 'Guardando...'
+                        : _perfilExiste
+                        ? 'Guardar cambios'
+                        : 'Guardar y continuar al cuestionario',
+                  ),
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                 ),
               ],

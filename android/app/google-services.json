@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "463775479185",
+    "project_id": "coral-c570f",
+    "storage_bucket": "coral-c570f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:463775479185:android:cf03a8d839f15e8a5a9630",
+        "android_client_info": {
+          "package_name": "com.example.coral"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCC77Aj3ZaiXyH5wRWb91lukSx-GVLVKTo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -14,18 +14,10 @@ class _AsignacionesScreenState extends State<AsignacionesScreen> {
   final _supabase = Supabase.instance.client;
   final Map<String, String> _cambios = {};
   List<Map<String, dynamic>> _filas = [];
+  List<Map<String, dynamic>> _areas = [];
   bool _cargando = true;
   String? _error;
   String? _guardandoId;
-
-  static const Map<String, String> _areas = {
-    'ALB': 'Coro y música',
-    'EVA': 'Evangelismo',
-    'LOG': 'Logística',
-    'ENS': 'Cultos familiares',
-    'ADM': 'Multimedia',
-    'CUI': 'Cocina',
-  };
 
   @override
   void initState() {
@@ -43,9 +35,13 @@ class _AsignacionesScreenState extends State<AsignacionesScreen> {
         'coral_listar_asignaciones',
         params: {'p_organizacion_id': widget.organizacionId},
       );
+      final areas = await _supabase.from('cuestionario_areas_servicio')
+          .select('codigo, nombre, activo').eq('organizacion_id', widget.organizacionId)
+          .order('orden');
       if (!mounted) return;
       setState(() {
         _filas = List<Map<String, dynamic>>.from(respuesta as List);
+        _areas = List<Map<String, dynamic>>.from(areas);
         _cambios.clear();
         _cargando = false;
       });
@@ -58,8 +54,14 @@ class _AsignacionesScreenState extends State<AsignacionesScreen> {
     }
   }
 
-  String _nombreArea(Object? codigo) =>
-      _areas[codigo?.toString()] ?? 'Sin sugerencia';
+  String _nombreArea(Object? codigo) {
+    for (final area in _areas) {
+      if (area['codigo']?.toString() == codigo?.toString()) {
+        return area['nombre']?.toString() ?? 'Área de servicio';
+      }
+    }
+    return 'Sin sugerencia';
+  }
 
   String _seleccion(Map<String, dynamic> fila) {
     final id = fila['evaluacion_id'].toString();
@@ -189,10 +191,10 @@ class _AsignacionesScreenState extends State<AsignacionesScreen> {
                                 value: '',
                                 child: Text('Usar sugerencia automática'),
                               ),
-                              for (final entry in _areas.entries)
+                              for (final entry in _areas.where((area) => area['activo'] == true || area['codigo']?.toString() == _seleccion(fila)))
                                 DropdownMenuItem(
-                                  value: entry.key,
-                                  child: Text(entry.value),
+                                  value: entry['codigo'].toString(),
+                                  child: Text(entry['nombre'].toString(), overflow: TextOverflow.ellipsis),
                                 ),
                             ],
                             onChanged: _guardandoId != null

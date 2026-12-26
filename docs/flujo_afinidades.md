@@ -1,21 +1,12 @@
-# Coral: primera versión de afinidades
+# Coral: cuestionario de afinidad configurable
 
-Esta implementación presenta al joven seis afinidades ordenadas por porcentaje. Es una sugerencia para conversar con un líder; todavía no lo incorpora automáticamente a un grupo.
+Cada organización cuenta con un cuestionario independiente de hasta 100 preguntas y áreas de servicio configurables. La plantilla actual tiene diez áreas con diez preguntas cada una: Coro y música, Evangelismo, Discipulado, Consolidación y nuevos convertidos, Ayunos y vigilias, Logística, Intercesión, Redes sociales, Decoración y ambientación, y Multimedia y proyección. El primer líder puede agregar, editar, ordenar o quitar preguntas y crear, editar o desactivar áreas. Secretaría, Tesorería y Liderazgo son cargos fijos de la directiva y no forman parte del cuestionario de afinidad.
 
-## Señales de afinidad
+El resultado ordena las áreas según los puntos de las respuestas. Es una sugerencia para conversar con el líder; no incorpora automáticamente al miembro a un grupo.
 
-- Coro y música: preguntas 16 a 19 y elección de área en la 29.
-- Evangelismo: preguntas 20 y 26, más la elección de área en la 29.
-- Logística: preguntas 24 y 27, más la elección de área en la 29.
-- Cultos familiares: preguntas 20, 21 y 25, más enseñanza u oración en la 29.
-- Multimedia: pregunta 22 y elección de área en la 29.
-- Cocina: pregunta 23 y actividades económicas en la 29.
+## Afinidades y subgrupos
 
-La pregunta 29 tiene más peso porque expresa el área que el joven siente como llamado. La pregunta 18 permite marcar varios instrumentos y suma señales musicales por cada opción.
-
-## Disponibilidad y madurez
-
-La disponibilidad modula el porcentaje mediante días posibles (pregunta 1) y horas semanales (pregunta 15). La etapa de crecimiento modula el porcentaje mediante tiempo asistiendo (46), experiencia sirviendo (49) y disposición para servir (59). Estas señales reducen o aumentan la puntuación final; no bloquean la participación.
+Las respuestas puntúan el área de servicio correspondiente. Algunas preguntas permiten seleccionar varias tareas internas —por ejemplo, voces, instrumentos, sonido y montaje en Coro y música— para orientar la conversación con el encargado del área. La asignación final a un equipo sigue siendo una decisión de coordinación.
 
 ## Flujo
 
@@ -23,7 +14,7 @@ Al completar el cuestionario, Supabase calcula y guarda afinidades, porcentajes,
 
 ## Revisión del líder
 
-La pantalla de asignaciones muestra las evaluaciones completadas de la organización, la afinidad con mayor puntuación y el porcentaje. Propietario, administrador o líder puede mantener la sugerencia automática o elegir otra de las seis áreas. El cambio guarda el usuario responsable y fecha. El joven puede ver el área vigente y la explicación desde «Mi área de servicio».
+La pantalla de asignaciones muestra las evaluaciones completadas, las afinidades ordenadas y sus porcentajes. El líder puede mantener la sugerencia o elegir otra área activa de su organización. El cambio guarda el usuario responsable y la fecha. El joven puede ver el área vigente y la explicación desde «Mi área de servicio».
 
 Los titulares de la mesa directiva se asignan manualmente. En los cargos con equipo automático, Coral añade a los miembros activos cuya afinidad principal coincide con la afinidad del cargo. El equipo se actualiza cuando un miembro completa el cuestionario o se activa en la organización.
 
@@ -31,7 +22,7 @@ La agrupación de jóvenes para una actividad aún es una etapa posterior: requi
 
 ## Dashboard después del cuestionario
 
-Al finalizar la evaluación, el miembro vuelve al dashboard. El dashboard presenta las seis afinidades ordenadas, destaca el área vigente y enlaza a «Mi área de servicio» para ver la explicación. El inicio consulta evaluaciones completadas de la versión publicada más reciente y no vuelve a pedir el cuestionario al miembro que ya lo completó.
+Al finalizar la evaluación, el miembro vuelve al dashboard. El dashboard presenta las afinidades ordenadas, destaca el área vigente y enlaza a «Mi área de servicio» para ver la explicación. El inicio consulta evaluaciones completadas de la versión publicada más reciente y no vuelve a pedir el cuestionario al miembro que ya lo completó.
 
 ## Publicación segura de cambios al cuestionario
 

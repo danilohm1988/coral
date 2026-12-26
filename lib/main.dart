@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/router/app_router.dart';
+import 'core/services/push_notification_service.dart';
 import 'core/theme/app_theme.dart';
 
 Future<void> main() async {
@@ -15,9 +19,17 @@ Future<void> main() async {
     ),
   );
 
+  await PushNotificationService.inicializar();
+  if (Supabase.instance.client.auth.currentUser != null) {
+    unawaited(PushNotificationService.solicitarPermisoYRegistrar());
+  }
+
   Supabase.instance.client.auth.onAuthStateChange.listen((state) {
     if (state.event == AuthChangeEvent.passwordRecovery) {
       appRouter.go('/reset-password');
+    }
+    if (state.event == AuthChangeEvent.signedIn) {
+      unawaited(PushNotificationService.solicitarPermisoYRegistrar());
     }
   });
 
@@ -32,6 +44,13 @@ class CoralApp extends StatelessWidget {
     return MaterialApp.router(
       title: 'Coral App',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('es'),
+      supportedLocales: const [Locale('es')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: AppTheme.getTheme(),
       routerConfig: appRouter,
     );
