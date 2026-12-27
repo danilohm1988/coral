@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -95,19 +97,11 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (!mounted) return;
-
-      try {
-        final prefs = await SharedPreferences.getInstance();
-
-        if (_rememberMe) {
-          await prefs.setString('usuario_guardado', inputText);
-        } else {
-          await prefs.remove('usuario_guardado');
-        }
-      } catch (_) {}
-
-      if (!mounted) return;
+      final recordarUsuario = _rememberMe;
       context.go('/inicio');
+      // Persisting the optional remembered username must not hold up web
+      // navigation after Supabase has already authenticated the user.
+      unawaited(_guardarUsuarioRecordado(inputText, recordarUsuario));
     } on AuthException catch (error) {
       if (!mounted) return;
       _mostrarMensaje(_mensajeErrorAutenticacion(error), esError: true);
@@ -121,6 +115,19 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  Future<void> _guardarUsuarioRecordado(String usuario, bool recordar) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (recordar) {
+        await prefs.setString('usuario_guardado', usuario);
+      } else {
+        await prefs.remove('usuario_guardado');
+      }
+    } catch (_) {
+      // Remembering the username is optional and must not block sign-in.
     }
   }
 

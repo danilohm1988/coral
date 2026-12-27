@@ -85,13 +85,41 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
         throw Exception('No tienes membresía activa en Coral.');
       }
       final miembroId = membresia['id'].toString();
-      final configuracion = await _db
-          .from('tesoreria_configuracion')
-          .select(
-            'qr_recepcion_path, saldo_inicial_efectivo, saldo_inicial_qr, saldo_inicial_desde',
-          )
-          .eq('organizacion_id', widget.organizacionId)
-          .maybeSingle();
+      final consultasIniciales = await Future.wait<dynamic>(<Future<dynamic>>[
+        _db
+            .from('tesoreria_configuracion')
+            .select(
+              'qr_recepcion_path, saldo_inicial_efectivo, saldo_inicial_qr, saldo_inicial_desde',
+            )
+            .eq('organizacion_id', widget.organizacionId)
+            .maybeSingle(),
+        _db
+            .from('organizacion_cargos_directiva')
+            .select('id, nombre, tareas')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('asignado_miembro_id', miembroId),
+        _db.rpc(
+          'coral_puede_ver_tesoreria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_puede_gestionar_tesoreria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_resumen_actividades_economicas',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_tesoreria_saldos_actuales',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_puede_aprobar_gasto',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+      ]);
+      final configuracion = consultasIniciales[0] as Map<String, dynamic>?;
       final qrPath = configuracion?['qr_recepcion_path']?.toString();
       final saldoInicialEfectivo =
           (configuracion?['saldo_inicial_efectivo'] as num?)?.toDouble() ?? 0;
@@ -109,11 +137,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
         } catch (_) {}
       }
       final cargos = List<Map<String, dynamic>>.from(
-        await _db
-            .from('organizacion_cargos_directiva')
-            .select('id, nombre, tareas')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('asignado_miembro_id', miembroId),
+        consultasIniciales[1] as List,
       );
       final cargo =
           cargos
@@ -126,27 +150,13 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
               (c) => c['nombre'].toString().toLowerCase().startsWith('tesorer'),
             )
           : (cargos.isEmpty ? null : cargos.first);
-      final puedeVer =
-          await _db.rpc(
-                'coral_puede_ver_tesoreria',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final puedeEditar =
-          await _db.rpc(
-                'coral_puede_gestionar_tesoreria',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final resumen = await _db.rpc(
-        'coral_resumen_actividades_economicas',
-        params: {'p_organizacion_id': widget.organizacionId},
+      final puedeVer = consultasIniciales[2] as bool;
+      final puedeEditar = consultasIniciales[3] as bool;
+      final resumenCompleto = List<Map<String, dynamic>>.from(
+        consultasIniciales[4] as List,
       );
-      final resumenCompleto = List<Map<String, dynamic>>.from(resumen as List);
-      final saldosActuales = await _db.rpc(
-        'coral_tesoreria_saldos_actuales',
-        params: {'p_organizacion_id': widget.organizacionId},
-      );
+      final saldosActuales = consultasIniciales[5] as List;
+      final puedeAprobar = consultasIniciales[6] as bool;
       final saldoFila = saldosActuales.isEmpty
           ? <String, dynamic>{}
           : Map<String, dynamic>.from(saldosActuales.first);
@@ -162,13 +172,51 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       var solicitudesGasto = <Map<String, dynamic>>[];
       var cierres = <Map<String, dynamic>>[];
       if (puedeVer) {
-        personasOrganizacion = await _cargarPersonasOrganizacion();
-        final rows = await _db
-            .from('tesoreria_actividades')
-            .select('id, nombre, fecha, responsable, created_at')
-            .eq('organizacion_id', widget.organizacionId)
-            .order('fecha', ascending: false)
-            .order('created_at', ascending: false);
+        final detalles = await Future.wait<dynamic>(<Future<dynamic>>[
+          _cargarPersonasOrganizacion(),
+          _db
+              .from('tesoreria_actividades')
+              .select('id, nombre, fecha, responsable, created_at')
+              .eq('organizacion_id', widget.organizacionId)
+              .order('fecha', ascending: false)
+              .order('created_at', ascending: false),
+          _db
+              .from('tesoreria_movimientos')
+              .select(
+                'id, actividad_id, tipo, categoria, descripcion, beneficiario, monto, fecha, referencia, forma_pago, comprobante_path, registrado_por, created_at',
+              )
+              .eq('organizacion_id', widget.organizacionId)
+              .order('fecha', ascending: false)
+              .order('created_at', ascending: false),
+          _db.rpc(
+            'coral_tesoreria_nombres_registradores',
+            params: {'p_organizacion_id': widget.organizacionId},
+          ),
+          _db
+              .from('tesoreria_movimientos_auditoria')
+              .select(
+                'id, accion, movimiento_id, antes, despues, actor_id, ocurrido_en',
+              )
+              .eq('organizacion_id', widget.organizacionId)
+              .order('ocurrido_en', ascending: false)
+              .limit(30),
+          _db
+              .from('tesoreria_solicitudes_gasto')
+              .select(
+                'id, actividad_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, created_at',
+              )
+              .eq('organizacion_id', widget.organizacionId)
+              .order('created_at', ascending: false),
+          _db
+              .from('tesoreria_cierres')
+              .select(
+                'id, periodo_tipo, fecha_inicio, fecha_fin, saldo_sistema_efectivo, saldo_sistema_qr, saldo_contado_efectivo, saldo_observado_qr, nota, cerrado_por, estado, revisado_por, nota_revision, cerrado_en',
+              )
+              .eq('organizacion_id', widget.organizacionId)
+              .order('fecha_inicio', ascending: false),
+        ]);
+        personasOrganizacion = List<String>.from(detalles[0] as List);
+        final rows = detalles[1] as List;
         actividades = List<Map<String, dynamic>>.from(rows).map((a) {
           final coincidencias = publicas
               .where((r) => r['id'] == a['id'])
@@ -182,16 +230,8 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
             'saldo_caja': saldo,
           };
         }).toList();
-        final rowsMovimientos = await _db
-            .from('tesoreria_movimientos')
-            .select(
-              'id, actividad_id, tipo, categoria, descripcion, beneficiario, monto, fecha, referencia, forma_pago, comprobante_path, registrado_por, created_at',
-            )
-            .eq('organizacion_id', widget.organizacionId)
-            .order('fecha', ascending: false)
-            .order('created_at', ascending: false);
         final filasMovimiento = List<Map<String, dynamic>>.from(
-          rowsMovimientos,
+          detalles[2] as List,
         );
         const categoriasQuitadas = {
           'comida',
@@ -219,13 +259,31 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           ...categoriasGuardadas,
         }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
         final nombresRegistradores = <String, String>{};
-        final registradores = await _db.rpc(
-          'coral_tesoreria_nombres_registradores',
-          params: {'p_organizacion_id': widget.organizacionId},
-        );
-        for (final registrador in registradores as List) {
+        final registradores = detalles[3] as List;
+        for (final registrador in registradores) {
           nombresRegistradores[registrador['usuario_id'].toString()] =
               registrador['nombre'].toString();
+        }
+        final idsRegistradoresMovimientos = filasMovimiento
+            .map((movimiento) => movimiento['registrado_por']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+        if (idsRegistradoresMovimientos.isNotEmpty) {
+          try {
+            final perfilesRegistradores = await _db
+                .from('perfiles_miembros')
+                .select('usuario_id, nombre_completo')
+                .inFilter('usuario_id', idsRegistradoresMovimientos);
+            for (final perfil in perfilesRegistradores) {
+              final nombre = perfil['nombre_completo']?.toString().trim() ?? '';
+              if (nombre.isNotEmpty) {
+                nombresRegistradores[perfil['usuario_id'].toString()] = nombre;
+              }
+            }
+          } catch (_) {
+            // El RPC sigue dando nombres a quienes no puede leer este perfil.
+          }
         }
         if (nombresRegistradores.isEmpty) {
           for (final movimiento in filasMovimiento) {
@@ -245,35 +303,22 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                 nombresRegistradores[registrador] ?? 'Usuario ($idCorto)',
           };
         }).toList();
-        movimientos = [];
-        for (final movimiento in movimientosConNombres) {
-          final path = movimiento['comprobante_path']?.toString();
-          String? url;
-          if (path != null && path.isNotEmpty) {
-            try {
-              url = await _db.storage
-                  .from('tesoreria_comprobantes')
-                  .createSignedUrl(path, 3600);
-            } catch (_) {}
-          }
-          movimientos.add({...movimiento, 'comprobante_url': url});
-        }
-        final cambios = await _db
-            .from('tesoreria_movimientos_auditoria')
-            .select(
-              'id, accion, movimiento_id, antes, despues, actor_id, ocurrido_en',
-            )
-            .eq('organizacion_id', widget.organizacionId)
-            .order('ocurrido_en', ascending: false)
-            .limit(30);
-        auditoria = List<Map<String, dynamic>>.from(cambios);
-        final solicitudes = await _db
-            .from('tesoreria_solicitudes_gasto')
-            .select(
-              'id, actividad_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, created_at',
-            )
-            .eq('organizacion_id', widget.organizacionId)
-            .order('created_at', ascending: false);
+        movimientos = await Future.wait<Map<String, dynamic>>(
+          movimientosConNombres.map((movimiento) async {
+            final path = movimiento['comprobante_path']?.toString();
+            String? url;
+            if (path != null && path.isNotEmpty) {
+              try {
+                url = await _db.storage
+                    .from('tesoreria_comprobantes')
+                    .createSignedUrl(path, 3600);
+              } catch (_) {}
+            }
+            return {...movimiento, 'comprobante_url': url};
+          }),
+        );
+        auditoria = List<Map<String, dynamic>>.from(detalles[4] as List);
+        final solicitudes = detalles[5] as List;
         solicitudesGasto = List<Map<String, dynamic>>.from(solicitudes).map((
           s,
         ) {
@@ -283,21 +328,8 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
             'solicitado_por_nombre': nombresRegistradores[id] ?? 'Miembro',
           };
         }).toList();
-        final rowsCierres = await _db
-            .from('tesoreria_cierres')
-            .select(
-              'id, periodo_tipo, fecha_inicio, fecha_fin, saldo_sistema_efectivo, saldo_sistema_qr, saldo_contado_efectivo, saldo_observado_qr, nota, cerrado_por, estado, revisado_por, nota_revision, cerrado_en',
-            )
-            .eq('organizacion_id', widget.organizacionId)
-            .order('fecha_inicio', ascending: false);
-        cierres = List<Map<String, dynamic>>.from(rowsCierres);
+        cierres = List<Map<String, dynamic>>.from(detalles[6] as List);
       }
-      final puedeAprobar =
-          await _db.rpc(
-                'coral_puede_aprobar_gasto',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
       if (!mounted) return;
       setState(() {
         _puedeVerDetalle = puedeVer;

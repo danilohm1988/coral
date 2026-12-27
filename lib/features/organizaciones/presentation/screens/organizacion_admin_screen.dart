@@ -55,31 +55,69 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
       }
 
       final miembroId = membresia['id'].toString();
-      final cargosPropios = List<Map<String, dynamic>>.from(
-        await supabase
+      const modulos = ['miembros', 'invitaciones', 'asignaciones', 'coro'];
+      final carga = await Future.wait<dynamic>(<Future<dynamic>>[
+        supabase
             .from('organizacion_cargos_directiva')
-            .select('id, nombre, tareas')
+            .select('id, nombre, tareas, asignado_miembro_id')
+            .eq('organizacion_id', widget.organizacionId),
+        supabase
+            .from('organizacion_cargo_apoyos')
+            .select('cargo_id')
             .eq('organizacion_id', widget.organizacionId)
-            .eq('asignado_miembro_id', miembroId),
-      ).map((cargo) => {...cargo, 'es_titular': true}).toList();
-      final apoyos = await supabase
-          .from('organizacion_cargo_apoyos')
-          .select('cargo_id')
-          .eq('organizacion_id', widget.organizacionId)
-          .eq('organizacion_miembro_id', miembroId);
+            .eq('organizacion_miembro_id', miembroId),
+        supabase
+            .from('organizaciones')
+            .select('id, nombre, descripcion, estado')
+            .eq('id', widget.organizacionId)
+            .single(),
+        supabase
+            .from('cuestionario_areas_servicio')
+            .select('codigo, nombre, descripcion, orden')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('activo', true)
+            .order('orden'),
+        for (final modulo in modulos)
+          supabase.rpc(
+            'coral_puede_gestionar_modulo',
+            params: {
+              'p_organizacion_id': widget.organizacionId,
+              'p_modulo': modulo,
+            },
+          ),
+        supabase.rpc(
+          'coral_es_lider_org',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        supabase.rpc(
+          'coral_puede_ver_secretaria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        supabase.rpc(
+          'coral_puede_ver_tareas',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        supabase.rpc(
+          'coral_puede_ver_tesoreria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        supabase.rpc('coral_mis_afinidades'),
+      ]);
+
+      final cargosDirectiva = List<Map<String, dynamic>>.from(carga[0] as List);
+      final cargosPropios = cargosDirectiva
+          .where((cargo) => cargo['asignado_miembro_id']?.toString() == miembroId)
+          .map((cargo) => {...cargo, 'es_titular': true})
+          .toList();
+      final apoyos = carga[1] as List;
       final idsApoyo = apoyos
           .map((apoyo) => apoyo['cargo_id'].toString())
           .where((id) => !cargosPropios.any((cargo) => cargo['id'].toString() == id))
           .toList();
-      final cargosApoyo = idsApoyo.isEmpty
-          ? <Map<String, dynamic>>[]
-          : List<Map<String, dynamic>>.from(
-              await supabase
-                  .from('organizacion_cargos_directiva')
-                  .select('id, nombre, tareas')
-                  .eq('organizacion_id', widget.organizacionId)
-                  .inFilter('id', idsApoyo),
-            ).map((cargo) => {...cargo, 'es_titular': false}).toList();
+      final cargosApoyo = cargosDirectiva
+          .where((cargo) => idsApoyo.contains(cargo['id'].toString()))
+          .map((cargo) => {...cargo, 'es_titular': false})
+          .toList();
       final carterasUsuario = [...cargosPropios, ...cargosApoyo];
       final carterasPorArea = <String, Map<String, dynamic>>{};
       for (final cargo in carterasUsuario) {
@@ -91,25 +129,9 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
               _codigoAreaServicioDeCargo(cargo['nombre']?.toString()) == null)
           .toList();
 
-      final datos = await supabase
-          .from('organizaciones')
-          .select('id, nombre, descripcion, estado')
-          .eq('id', widget.organizacionId)
-          .single();
       final areas = List<Map<String, dynamic>>.from(
-        await supabase
-            .from('cuestionario_areas_servicio')
-            .select('codigo, nombre, descripcion, orden')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('activo', true)
-            .order('orden'),
+        carga[3] as List,
       ).where((area) => area['codigo']?.toString() != 'ALB').toList();
-      final cargosDirectiva = List<Map<String, dynamic>>.from(
-        await supabase
-            .from('organizacion_cargos_directiva')
-            .select('id, nombre, tareas, asignado_miembro_id')
-            .eq('organizacion_id', widget.organizacionId),
-      );
       final cargoServicioPorCodigo = <String, Map<String, dynamic>>{};
       for (final cargo in cargosDirectiva) {
         final codigo = _codigoAreaServicioDeCargo(cargo['nombre']?.toString());
@@ -128,51 +150,46 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
         };
       }).toList();
 
-      const modulos = ['miembros', 'invitaciones', 'asignaciones', 'coro'];
-      final resultados = await Future.wait([
-        for (final modulo in modulos)
-          supabase.rpc(
-            'coral_puede_gestionar_modulo',
-            params: {
-              'p_organizacion_id': widget.organizacionId,
-              'p_modulo': modulo,
-            },
-          ),
-      ]);
-      final puedeGestionar =
-          await supabase.rpc(
-                'coral_es_lider_org',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final puedeVerSecretaria =
-          await supabase.rpc(
-                'coral_puede_ver_secretaria',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final puedeVerTareas = await supabase.rpc(
-        'coral_puede_ver_tareas',
-        params: {'p_organizacion_id': widget.organizacionId},
-      ) as bool;
+      final resultados = carga.sublist(4, 8);
+      final puedeGestionar = carga[8] as bool;
+      final puedeVerSecretaria = carga[9] as bool;
+      final puedeVerTareas = carga[10] as bool;
+      final puedeVerTesoreria = carga[11] as bool;
+      final afinidades = List<Map<String, dynamic>>.from(carga[12] as List);
+      final codigosAfinidadAsignados = afinidades
+          .where(
+            (afinidad) =>
+                afinidad['organizacion_id']?.toString() ==
+                    widget.organizacionId &&
+                afinidad['es_asignada'] == true,
+          )
+          .map((afinidad) => afinidad['afinidad_codigo']?.toString())
+          .whereType<String>()
+          .toSet();
+      final codigosServicioVisibles = <String>{
+        ...codigosAfinidadAsignados,
+        ...carterasPorArea.keys,
+      };
       if (!mounted) return;
 
       setState(() {
         rol = membresia['rol'] as String?;
-        organizacion = datos;
+        organizacion = Map<String, dynamic>.from(carga[2] as Map);
         permisos = {
           for (var i = 0; i < modulos.length; i++)
             if (resultados[i] == true) modulos[i],
         };
         puedeAdministrarDirectiva = puedeGestionar;
-        // Every active member may open the public activity summary. The
-        // treasury screen separately gates private ledger details and edits.
-        puedeVerTesoreria = true;
+        this.puedeVerTesoreria = puedeVerTesoreria;
         this.puedeVerSecretaria = puedeVerSecretaria;
         this.puedeVerTareas = puedeVerTareas;
         misCarteras = carterasPersonales;
         carterasPorAreaServicio = carterasPorArea;
-        areasServicio = areasConCargos;
+        areasServicio = areasConCargos.where((area) {
+          final codigo = area['codigo']?.toString();
+          return puedeGestionar ||
+              (codigo != null && codigosServicioVisibles.contains(codigo));
+        }).toList();
         cargando = false;
       });
     } catch (e) {
@@ -548,7 +565,8 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 ),
               ),
 
-            _modulo('Estadísticas', Icons.bar_chart_outlined),
+            if (puedeAdministrarDirectiva)
+              _modulo('Estadísticas', Icons.bar_chart_outlined),
           ],
         ),
       ),

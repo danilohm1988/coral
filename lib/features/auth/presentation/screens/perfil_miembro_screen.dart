@@ -240,7 +240,10 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
         'foto_path': fotoPath,
       }, onConflict: 'usuario_id');
       if (!mounted) return;
-      context.go('/inicio');
+      // First-time members can go straight to the questionnaire. Returning
+      // through the startup gate repeats several network checks first.
+      // Keep that gate for profile edits so completed members return Home.
+      context.go(_perfilExiste ? '/inicio' : '/cuestionario');
     } catch (e) {
       if (!mounted) return;
       final mensaje = 'No se pudo guardar la información: $e';

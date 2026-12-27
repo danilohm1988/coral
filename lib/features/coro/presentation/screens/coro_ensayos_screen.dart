@@ -33,32 +33,35 @@ class _CoroEnsayosScreenState extends State<CoroEnsayosScreen> {
       _error = null;
     });
     try {
-      final gestion = await _supabase.rpc(
-        'coral_puede_gestionar_modulo',
-        params: {
-          'p_organizacion_id': widget.organizacionId,
-          'p_modulo': 'coro',
-        },
-      );
-      final puedePasarAsistencia = await _supabase.rpc(
-        'coral_puede_pasar_asistencia_coro',
-        params: {'p_organizacion_id': widget.organizacionId},
-      );
-      final rows = await _supabase
-          .from('coro_ensayos')
-          .select('id, titulo, inicia_en, termina_en, lugar, notas')
-          .eq('organizacion_id', widget.organizacionId)
-          .order('inicia_en');
       final usuarioId = _supabase.auth.currentUser?.id;
-      final membresia = usuarioId == null
-          ? null
-          : await _supabase
-                .from('organizacion_miembros')
-                .select('id')
-                .eq('organizacion_id', widget.organizacionId)
-                .eq('usuario_id', usuarioId)
-                .eq('estado', 'activo')
-                .maybeSingle();
+      final consultas = await Future.wait<dynamic>(<Future<dynamic>>[
+        _supabase.rpc(
+          'coral_puede_gestionar_modulo',
+          params: {
+            'p_organizacion_id': widget.organizacionId,
+            'p_modulo': 'coro',
+          },
+        ),
+        _supabase.rpc(
+          'coral_puede_pasar_asistencia_coro',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _supabase
+            .from('coro_ensayos')
+            .select('id, titulo, inicia_en, termina_en, lugar, notas')
+            .eq('organizacion_id', widget.organizacionId)
+            .order('inicia_en'),
+        usuarioId == null
+            ? Future<Map<String, dynamic>?>.value(null)
+            : _supabase
+                  .from('organizacion_miembros')
+                  .select('id')
+                  .eq('organizacion_id', widget.organizacionId)
+                  .eq('usuario_id', usuarioId)
+                  .eq('estado', 'activo')
+                  .maybeSingle(),
+      ]);
+      final membresia = consultas[3] as Map<String, dynamic>?;
       final miembroId = membresia?['id']?.toString();
       final solicitudes = miembroId == null
           ? <Map<String, dynamic>>[]
@@ -73,9 +76,9 @@ class _CoroEnsayosScreenState extends State<CoroEnsayosScreen> {
             );
       if (!mounted) return;
       setState(() {
-        _puedeGestionar = gestion as bool;
-        _puedePasarAsistencia = puedePasarAsistencia as bool;
-        _ensayos = List<Map<String, dynamic>>.from(rows);
+        _puedeGestionar = consultas[0] as bool;
+        _puedePasarAsistencia = consultas[1] as bool;
+        _ensayos = List<Map<String, dynamic>>.from(consultas[2] as List);
         _misSolicitudesAusencia = {
           for (final solicitud in solicitudes)
             solicitud['ensayo_id'].toString(): solicitud,

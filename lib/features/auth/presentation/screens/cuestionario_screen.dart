@@ -30,6 +30,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
   bool _cargando = true;
   bool _guardando = false;
   String? _error;
+  String? _errorAccion;
   int _currentPage = 0;
 
   List<Map<String, dynamic>> _membresias = [];
@@ -84,7 +85,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       // La membresía activa identifica el contexto organizacional del intento.
       final membresiasRaw = await _supabase
           .from('organizacion_miembros')
-          .select('id, organizacion_id, usuario_id, estado, rol, organizaciones(id, nombre)')
+          .select(
+            'id, organizacion_id, usuario_id, estado, rol, organizaciones(id, nombre)',
+          )
           .eq('usuario_id', user.id)
           .eq('estado', 'activo');
 
@@ -120,34 +123,50 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
 
   Future<void> _cargarPreguntas() async {
     final membresiaId = _membresiaElegida?['id']?.toString();
-    final pendiente = membresiaId == null
-        ? null
-        : await _supabase
-              .from('cuestionario_evaluaciones')
-              .select('id, version_id')
-              .eq('organizacion_miembro_id', membresiaId)
-              .eq('estado', 'en_progreso')
-              .order('created_at', ascending: false)
-              .limit(1)
-              .maybeSingle();
-
     final organizacionId = _membresiaElegida?['organizacion_id']?.toString();
-    _nombresAfinidad = {};
-    if (organizacionId != null) {
-      final areas = await _supabase.from('cuestionario_areas_servicio')
-          .select('codigo, nombre, orden').eq('organizacion_id', organizacionId)
+    final pendienteFuture = () async {
+      if (membresiaId == null) return null;
+      final fila = await _supabase
+          .from('cuestionario_evaluaciones')
+          .select('id, version_id')
+          .eq('organizacion_miembro_id', membresiaId)
+          .eq('estado', 'en_progreso')
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      return fila == null ? null : Map<String, dynamic>.from(fila);
+    }();
+    final areasFuture = () async {
+      if (organizacionId == null) return <Map<String, dynamic>>[];
+      final filas = await _supabase
+          .from('cuestionario_areas_servicio')
+          .select('codigo, nombre, orden')
+          .eq('organizacion_id', organizacionId)
           .order('orden');
-      _nombresAfinidad = {
-        for (final area in areas as List)
-          area['codigo'].toString(): area['nombre'].toString(),
-      };
-      _ordenAreasAfinidad = {
-        for (final area in areas as List)
-          area['codigo'].toString(): (area['orden'] as num?)?.toInt() ?? 999,
-      };
-    }
+      return List<Map<String, dynamic>>.from(filas);
+    }();
+    final versionPublicadaFuture = _versionPublicadaOrganizacion(
+      organizacionId,
+    );
+    final datosIniciales = await Future.wait<dynamic>(<Future<dynamic>>[
+      pendienteFuture,
+      areasFuture,
+      versionPublicadaFuture,
+    ]);
+    final pendiente = datosIniciales[0] as Map<String, dynamic>?;
+    final areas = datosIniciales[1] as List<Map<String, dynamic>>;
+    final versionPublicada = datosIniciales[2] as Map<String, dynamic>?;
+
+    _nombresAfinidad = {
+      for (final area in areas)
+        area['codigo'].toString(): area['nombre'].toString(),
+    };
+    _ordenAreasAfinidad = {
+      for (final area in areas)
+        area['codigo'].toString(): (area['orden'] as num?)?.toInt() ?? 999,
+    };
     final version = pendiente == null
-        ? await _versionPublicadaOrganizacion(organizacionId)
+        ? versionPublicada
         : await _supabase
               .from('cuestionario_versiones')
               .select('id, numero_version, nombre, estado, cantidad_preguntas')
@@ -155,7 +174,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
               .maybeSingle();
 
     if (version == null) {
-      throw Exception('No se encontró una versión disponible del cuestionario.');
+      throw Exception(
+        'No se encontró una versión disponible del cuestionario.',
+      );
     }
 
     _versionId = version['id'] as String;
@@ -187,8 +208,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       }),
     );
     for (final pregunta in preguntas) {
-      final opciones = (pregunta['opciones'] as List? ?? const [])
-          .where((opcion) => opcion['activa'] == true);
+      final opciones = (pregunta['opciones'] as List? ?? const []).where(
+        (opcion) => opcion['activa'] == true,
+      );
       var mejorCodigo = '';
       var mayorPuntaje = 0.0;
       for (final codigo in _nombresAfinidad.keys) {
@@ -198,7 +220,10 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         }).toList();
         final total = pregunta['tipo'] == 'seleccion_multiple'
             ? puntajes.fold<double>(0, (suma, valor) => suma + valor)
-            : puntajes.fold<double>(0, (mayor, valor) => valor > mayor ? valor : mayor);
+            : puntajes.fold<double>(
+                0,
+                (mayor, valor) => valor > mayor ? valor : mayor,
+              );
         if (total > mayorPuntaje) {
           mejorCodigo = codigo;
           mayorPuntaje = total;
@@ -386,9 +411,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       _encolarGuardado(pregunta).catchError((error) {
         _comprobarSiYaFinalizo().then((yaFinalizo) {
           if (!yaFinalizo && mounted) {
-          _mostrarMensaje(
-            'No se pudo guardar automáticamente. Se intentará de nuevo al continuar. ${_mensajeError(error)}',
-          );
+            _mostrarMensaje(
+              'No se pudo guardar automáticamente. Se intentará de nuevo al continuar. ${_mensajeError(error)}',
+            );
           }
         });
       });
@@ -523,6 +548,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
     final preguntaId = pregunta['id'] as String;
     final tipo = pregunta['tipo'] as String;
     setState(() {
+      _errorAccion = null;
       final seleccionadas = _opcionesSeleccionadas.putIfAbsent(
         preguntaId,
         () => <String>{},
@@ -555,7 +581,10 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       return;
     }
 
-    setState(() => _guardando = true);
+    setState(() {
+      _guardando = true;
+      _errorAccion = null;
+    });
 
     try {
       // Espera cualquier autoguardado pendiente y confirma el estado más reciente
@@ -660,9 +689,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
     try {
       final resultadosRaw = await _supabase
           .from('cuestionario_resultados')
-          .select(
-            'afinidad_codigo, puntuacion, nivel_confianza, explicacion',
-          )
+          .select('afinidad_codigo, puntuacion, nivel_confianza, explicacion')
           .eq('evaluacion_id', _evaluacionId!)
           .order('puntuacion', ascending: false);
 
@@ -707,6 +734,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
 
   void _mostrarMensaje(String mensaje) {
     if (!mounted) return;
+    setState(() => _errorAccion = mensaje);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(mensaje),
@@ -863,6 +891,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
                       _respuestasTexto[id] = value == value.roundToDouble()
                           ? value.toInt().toString()
                           : value.toString();
+                      _errorAccion = null;
                     });
                     _programarGuardado(pregunta);
                   },
@@ -879,6 +908,7 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
       onChanged: (value) {
         setState(() {
           _respuestasTexto[id] = value;
+          _errorAccion = null;
         });
         _programarGuardado(pregunta);
       },
@@ -1001,13 +1031,23 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
                 _nota('Tipo de pregunta no reconocido: $tipo'),
               ],
               const SizedBox(height: 25),
+              if (_errorAccion != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEEEE),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE7A5A5)),
+                  ),
+                  child: Text(
+                    _errorAccion!,
+                    style: const TextStyle(color: Color(0xFF9B2226)),
+                  ),
+                ),
+              ],
               FilledButton(
-                onPressed:
-                    _guardando ||
-                        (pregunta['obligatoria'] == true &&
-                            !_tieneRespuesta(pregunta))
-                    ? null
-                    : _siguientePregunta,
+                onPressed: _guardando ? null : _siguientePregunta,
                 style: FilledButton.styleFrom(
                   backgroundColor: colorPrimario,
                   disabledBackgroundColor: const Color(0xFFD7DCE5),

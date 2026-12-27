@@ -43,6 +43,10 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       RegExp(r'\b(3er|3ro|3ra|tercer|tercero|tercera)\b'),
       '3',
     );
+    texto = texto.replaceAll(
+      RegExp(r'\b(4to|4ta|cuarto|cuarta)\b'),
+      '4',
+    );
     if (texto == 'directora del coral') return '1 directora del coral';
     return texto;
   }
@@ -242,12 +246,36 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
   }
 
   List<String> _permisosInicialesCargo(String nombre) {
-    final normalizado = nombre.toLowerCase();
+    final normalizado = nombre
+        .toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u');
     if (normalizado.contains('tesorer')) return ['tesoreria'];
-    if (normalizado.contains('directora del coral') ||
-        normalizado.contains('líder de músicos') ||
+    if (normalizado.contains('3ra directora del coral') ||
+        normalizado.contains('3er directora del coral') ||
+        normalizado.contains('tercera directora del coral') ||
+        normalizado.contains('tercer directora del coral')) {
+      return ['coro_integrantes'];
+    }
+    if (normalizado.contains('4ta directora del coral') ||
+        normalizado.contains('4to directora del coral') ||
+        normalizado.contains('cuarta directora del coral') ||
+        normalizado.contains('cuarto directora del coral')) {
+      return [];
+    }
+    if (normalizado.contains('1ra directora del coral') ||
+        normalizado.contains('1er directora del coral') ||
+        normalizado.contains('primera directora del coral') ||
+        normalizado.contains('primer directora del coral') ||
+        normalizado.contains('2da directora del coral') ||
+        normalizado.contains('2do directora del coral') ||
+        normalizado.contains('segunda directora del coral') ||
+        normalizado.contains('segundo directora del coral') ||
+        normalizado == 'directora del coral' ||
         normalizado.contains('lider de musicos') ||
-        normalizado.contains('líder de alabanza') ||
         normalizado.contains('lider de alabanza')) {
       return ['coro'];
     }
@@ -279,8 +307,10 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
     final plantilla = <Map<String, dynamic>>[
       {'nombre':'Segundo líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la dirección general y coordinar a los demás responsables.'},
       {'nombre':'Tercer líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la coordinación y dar seguimiento a los equipos.'},
-      {'nombre':'1ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar el trabajo general del coral y articular a las directoras, líderes de músicos y líderes de alabanza.'},
-      {'nombre':'2da directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar a la primera directora, dar seguimiento a los equipos y cubrir la coordinación cuando sea necesario.'},
+      {'nombre':'1ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Dirigir y coordinar el trabajo general del coral; definir el plan de ensayos y presentaciones; coordinar el repertorio con líderes de músicos y alabanza; tomar las decisiones generales.'},
+      {'nombre':'2da directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar y suplir a la primera directora; colaborar en ensayos, asistencia y seguimiento de ausencias, conservando las funciones actuales de dirección.'},
+      {'nombre':'3ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Mantener al día la lista de integrantes, sus rangos de voz y músicos; apoyar la selección y el seguimiento de solistas en coordinación con la primera y segunda directora.'},
+      {'nombre':'4ta directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar en el calendario general las actividades del coral, las invitaciones de otras iglesias y el aniversario; dar seguimiento a fecha, hora, lugar, responsable y resultado.'},
       {'nombre':'1er líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar a los músicos, organizar ensayos instrumentales y preparar la participación musical de las actividades.'},
       {'nombre':'2do líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar al primer líder de músicos, dar seguimiento a los instrumentistas y cubrir la coordinación cuando sea necesario.'},
       {'nombre':'1er líder de alabanza','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar a los vocalistas, organizar los grupos de alabanza y preparar los cantos para las actividades.'},
@@ -296,6 +326,8 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       {'nombre':'Encargado de logística','afinidad_codigo':'LOG','equipo_apoyo_automatico':true,'tareas':'Coordinar materiales, espacio, transporte y preparación de actividades.'},
       {'nombre':'Encargado de intercesión','afinidad_codigo':'INT','equipo_apoyo_automatico':true,'tareas':'Recibir peticiones y coordinar tiempos de intercesión.'},
       {'nombre':'Encargado de redes sociales','afinidad_codigo':'ADM','equipo_apoyo_automatico':true,'tareas':'Coordinar publicaciones y comunicación digital.'},
+      {'nombre':'Encargado de decoración y ambientación','afinidad_codigo':'DEC','equipo_apoyo_automatico':true,'tareas':'Planificar la decoración de las actividades, preparar el espacio y cuidar los materiales del área.'},
+      {'nombre':'Encargado de multimedia y proyección','afinidad_codigo':'MUL','equipo_apoyo_automatico':true,'tareas':'Preparar y coordinar letras, presentaciones y proyección para cultos y actividades.'},
     ];
     try {
       setState(() => _guardando = true);

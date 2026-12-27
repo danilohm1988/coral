@@ -49,6 +49,7 @@ class PushNotificationService {
   static FirebaseMessaging? _messaging;
   static bool _initializado = false;
   static bool _disponible = false;
+  static Future<void>? _inicializando;
   static Completer<String>? _fidPendiente;
 
   static bool get disponible => _disponible;
@@ -65,9 +66,12 @@ class PushNotificationService {
   static String get _apiKeyForPlatform =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS ? _iosApiKey : _apiKey;
 
-  static Future<void> inicializar() async {
-    if (_initializado) return;
-    _initializado = true;
+  static Future<void> inicializar() {
+    if (_initializado) return Future<void>.value();
+    return _inicializando ??= _inicializar();
+  }
+
+  static Future<void> _inicializar() async {
     final appId = _appId;
     if (_apiKeyForPlatform.isEmpty ||
         _projectId.isEmpty ||
@@ -76,6 +80,8 @@ class PushNotificationService {
         appId.isEmpty ||
         (kIsWeb && _vapidKey.isEmpty)) {
       debugPrint('Firebase push no está configurado; se omite el registro del dispositivo.');
+      _initializado = true;
+      _inicializando = null;
       return;
     }
     try {
@@ -112,6 +118,9 @@ class PushNotificationService {
       _disponible = true;
     } catch (error) {
       debugPrint('No se pudo inicializar Firebase Messaging: $error');
+    } finally {
+      _initializado = true;
+      _inicializando = null;
     }
   }
 

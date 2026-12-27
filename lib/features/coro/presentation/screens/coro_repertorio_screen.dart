@@ -18,6 +18,7 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
   bool _cargando = true;
   bool _puedeGestionar = false;
   bool _puedeCoordinarMusica = false;
+  bool _puedeGestionarSolistas = false;
   bool _guardando = false;
   String? _error;
   List<Map<String, dynamic>> _canciones = [];
@@ -40,29 +41,36 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
       _error = null;
     });
     try {
-      final permiso = await _supabase.rpc(
-        'coral_puede_gestionar_modulo',
-        params: {
-          'p_organizacion_id': widget.organizacionId,
-          'p_modulo': 'coro',
-        },
-      );
-      final permisoMusica = await _supabase.rpc(
-        'coral_puede_coordinar_coro_musica',
-        params: {'p_organizacion_id': widget.organizacionId},
-      );
-      final respuesta = await _supabase
-          .from('coro_canciones')
-          .select(
-            'id, titulo, autor, tono_original, letra, acordes, estado, pista_url, archivo_audio_path, archivo_audio_nombre, archivo_pdf_path, archivo_pdf_nombre, updated_at',
-          )
-          .eq('organizacion_id', widget.organizacionId)
-          .order('titulo');
+      final resultados = await Future.wait<dynamic>(<Future<dynamic>>[
+        _supabase.rpc(
+          'coral_puede_gestionar_modulo',
+          params: {
+            'p_organizacion_id': widget.organizacionId,
+            'p_modulo': 'coro',
+          },
+        ),
+        _supabase.rpc(
+          'coral_puede_coordinar_coro_musica',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _supabase.rpc(
+          'coral_puede_gestionar_solistas_coro',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _supabase
+            .from('coro_canciones')
+            .select(
+              'id, titulo, autor, tono_original, letra, acordes, estado, pista_url, archivo_audio_path, archivo_audio_nombre, archivo_pdf_path, archivo_pdf_nombre, updated_at',
+            )
+            .eq('organizacion_id', widget.organizacionId)
+            .order('titulo'),
+      ]);
       if (!mounted) return;
       setState(() {
-        _puedeGestionar = permiso as bool;
-        _puedeCoordinarMusica = permisoMusica as bool;
-        _canciones = List<Map<String, dynamic>>.from(respuesta);
+        _puedeGestionar = resultados[0] as bool;
+        _puedeCoordinarMusica = resultados[1] as bool;
+        _puedeGestionarSolistas = resultados[2] as bool;
+        _canciones = List<Map<String, dynamic>>.from(resultados[3] as List);
         _cargando = false;
       });
     } catch (e) {
@@ -89,6 +97,91 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
         .toList();
     resultado.sort((a, b) => a['nombre']!.compareTo(b['nombre']!));
     return resultado;
+  }
+
+  Future<void> _editarSolistas(Map<String, dynamic> cancion) async {
+    if (!_puedeGestionarSolistas || _guardando) return;
+    try {
+      final miembros = await _miembrosActivos();
+      final respuesta = await _supabase.rpc(
+        'coral_coro_lista_solistas',
+        params: {
+          'p_organizacion_id': widget.organizacionId,
+          'p_cancion_id': cancion['id'].toString(),
+        },
+      );
+      final seleccionados = List<Map<String, dynamic>>.from(respuesta)
+          .map((fila) => fila['organizacion_miembro_id'].toString())
+          .toSet();
+      if (!mounted) return;
+      final resultado = await showDialog<List<String>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 20,
+            ),
+            constraints: const BoxConstraints(maxWidth: 560),
+            title: Text('Solistas · ${cancion['titulo']}'),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: MediaQuery.sizeOf(context).height * 0.55,
+              child: miembros.isEmpty
+                  ? const Center(child: Text('No hay miembros activos.'))
+                  : ListView.builder(
+                      itemCount: miembros.length,
+                      itemBuilder: (context, index) {
+                        final miembro = miembros[index];
+                        final id = miembro['id']!;
+                        return CheckboxListTile(
+                          value: seleccionados.contains(id),
+                          title: Text(miembro['nombre']!),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          onChanged: (marcado) => setDialogState(() {
+                            if (marcado == true) {
+                              seleccionados.add(id);
+                            } else {
+                              seleccionados.remove(id);
+                            }
+                          }),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  dialogContext,
+                  seleccionados.toList(),
+                ),
+                child: const Text('Guardar solistas'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (resultado == null) return;
+      setState(() => _guardando = true);
+      await _supabase.rpc(
+        'coral_coro_guardar_solistas',
+        params: {
+          'p_organizacion_id': widget.organizacionId,
+          'p_cancion_id': cancion['id'].toString(),
+          'p_miembro_ids': resultado,
+        },
+      );
+      await _cargar();
+      _mensaje('Solistas actualizados.');
+    } catch (e) {
+      _mensaje('No se pudieron actualizar los solistas: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
   }
 
   Future<void> _editar([Map<String, dynamic>? cancion]) async {
@@ -811,6 +904,15 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
               _puedeCoordinarMusica ? 'Preparación musical' : 'Mi parte',
             ),
           ),
+          if (_puedeGestionarSolistas)
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(context);
+                _editarSolistas(cancion);
+              },
+              icon: const Icon(Icons.mic_none_outlined),
+              label: const Text('Asignar solistas'),
+            ),
           if (_puedeGestionar)
             TextButton.icon(
               onPressed: () {
@@ -899,7 +1001,7 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
                     '${(cancion['pista_url']?.toString() ?? '').isEmpty ? '' : '\nEnlace de pista disponible'}',
                   ),
                   onTap: () => _detalle(cancion),
-                  trailing: _puedeCoordinarMusica
+                  trailing: _puedeCoordinarMusica || _puedeGestionarSolistas
                       ? PopupMenuButton<String>(
                           onSelected: (action) {
                             if (action == 'editar') {
@@ -908,6 +1010,8 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
                               context.push(
                                 '/organizacion/${widget.organizacionId}/coro/repertorio/${cancion['id']}/preparacion',
                               );
+                            } else if (action == 'solistas') {
+                              _editarSolistas(cancion);
                             } else if (action == 'eliminar') {
                               _borrar(cancion);
                             }
@@ -917,6 +1021,11 @@ class _CoroRepertorioScreenState extends State<CoroRepertorioScreen> {
                               const PopupMenuItem(
                                 value: 'preparacion',
                                 child: Text('Preparación musical'),
+                              ),
+                            if (_puedeGestionarSolistas)
+                              const PopupMenuItem(
+                                value: 'solistas',
+                                child: Text('Asignar solistas'),
                               ),
                             if (_puedeGestionar)
                               const PopupMenuItem(

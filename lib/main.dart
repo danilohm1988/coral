@@ -19,11 +19,6 @@ Future<void> main() async {
     ),
   );
 
-  await PushNotificationService.inicializar();
-  if (Supabase.instance.client.auth.currentUser != null) {
-    unawaited(PushNotificationService.solicitarPermisoYRegistrar());
-  }
-
   Supabase.instance.client.auth.onAuthStateChange.listen((state) {
     if (state.event == AuthChangeEvent.passwordRecovery) {
       appRouter.go('/reset-password');
@@ -34,6 +29,13 @@ Future<void> main() async {
   });
 
   runApp(const CoralApp());
+
+  // Push is optional during startup. Let the first screen render while the
+  // Firebase SDK initializes in the background.
+  unawaited(PushNotificationService.inicializar());
+  if (Supabase.instance.client.auth.currentUser != null) {
+    unawaited(PushNotificationService.solicitarPermisoYRegistrar());
+  }
 }
 
 class CoralApp extends StatelessWidget {

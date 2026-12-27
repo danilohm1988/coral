@@ -43,46 +43,60 @@ class _CoroAsistenciaScreenState extends State<CoroAsistenciaScreen> {
       _error = null;
     });
     try {
-      final permiso = await _supabase.rpc(
-        'coral_puede_pasar_asistencia_coro',
-        params: {'p_organizacion_id': widget.organizacionId},
+      final consultasIniciales = await Future.wait<dynamic>(
+        <Future<dynamic>>[
+          _supabase.rpc(
+            'coral_puede_pasar_asistencia_coro',
+            params: {'p_organizacion_id': widget.organizacionId},
+          ),
+          _supabase
+              .from('coro_ensayos')
+              .select('titulo')
+              .eq('id', widget.ensayoId)
+              .eq('organizacion_id', widget.organizacionId)
+              .single(),
+          _supabase
+              .from('organizacion_miembros')
+              .select('id, usuario_id')
+              .eq('organizacion_id', widget.organizacionId)
+              .eq('estado', 'activo'),
+        ],
       );
-      final ensayo = await _supabase
-          .from('coro_ensayos')
-          .select('titulo')
-          .eq('id', widget.ensayoId)
-          .eq('organizacion_id', widget.organizacionId)
-          .single();
-      final membersResponse = await _supabase
-          .from('organizacion_miembros')
-          .select('id, usuario_id')
-          .eq('organizacion_id', widget.organizacionId)
-          .eq('estado', 'activo');
+      final permiso = consultasIniciales[0];
+      final ensayo = consultasIniciales[1] as Map<String, dynamic>;
+      final membersResponse = consultasIniciales[2] as List;
       final members = List<Map<String, dynamic>>.from(membersResponse);
       final memberIds = members.map((m) => m['id'].toString()).toList();
       final userIds = members.map((m) => m['usuario_id'].toString()).toList();
-      final attendanceResponse = memberIds.isEmpty
-          ? <Map<String, dynamic>>[]
-          : await _supabase
-                .from('coro_asistencias')
-                .select('organizacion_miembro_id, estado')
-                .eq('ensayo_id', widget.ensayoId)
-                .eq('organizacion_id', widget.organizacionId);
-      final justificacionesResponse = permiso != true || memberIds.isEmpty
-          ? <Map<String, dynamic>>[]
-          : await _supabase
-                .from('coro_justificaciones_ensayo')
-                .select(
-                  'id, organizacion_miembro_id, estado, motivo, respuesta_directora, respondida_en',
-                )
-                .eq('ensayo_id', widget.ensayoId)
-                .eq('organizacion_id', widget.organizacionId);
-      final profilesResponse = userIds.isEmpty
-          ? <Map<String, dynamic>>[]
-          : await _supabase
-                .from('perfiles_miembros')
-                .select('usuario_id, nombre_completo, foto_path')
-                .inFilter('usuario_id', userIds);
+      final consultasIntegrantes = await Future.wait<dynamic>(
+        <Future<dynamic>>[
+          memberIds.isEmpty
+              ? Future<List<Map<String, dynamic>>>.value([])
+              : _supabase
+                    .from('coro_asistencias')
+                    .select('organizacion_miembro_id, estado')
+                    .eq('ensayo_id', widget.ensayoId)
+                    .eq('organizacion_id', widget.organizacionId),
+          permiso != true || memberIds.isEmpty
+              ? Future<List<Map<String, dynamic>>>.value([])
+              : _supabase
+                    .from('coro_justificaciones_ensayo')
+                    .select(
+                      'id, organizacion_miembro_id, estado, motivo, respuesta_directora, respondida_en',
+                    )
+                    .eq('ensayo_id', widget.ensayoId)
+                    .eq('organizacion_id', widget.organizacionId),
+          userIds.isEmpty
+              ? Future<List<Map<String, dynamic>>>.value([])
+              : _supabase
+                    .from('perfiles_miembros')
+                    .select('usuario_id, nombre_completo, foto_path')
+                    .inFilter('usuario_id', userIds),
+        ],
+      );
+      final attendanceResponse = consultasIntegrantes[0] as List;
+      final justificacionesResponse = consultasIntegrantes[1] as List;
+      final profilesResponse = consultasIntegrantes[2] as List;
       final attendance = {
         for (final row in attendanceResponse)
           row['organizacion_miembro_id'].toString(): row['estado'].toString(),
@@ -97,24 +111,38 @@ class _CoroAsistenciaScreenState extends State<CoroAsistenciaScreen> {
       final result = <Map<String, dynamic>>[];
       for (final member in members) {
         final profile = profiles[member['usuario_id'].toString()];
-        String? imageUrl;
-        final path = profile?['foto_path']?.toString();
-        if (path != null && path.isNotEmpty) {
-          try {
-            imageUrl = await _supabase.storage
-                .from('coral_fotos_miembros')
-                .createSignedUrl(path, 3600);
-          } catch (_) {
-            imageUrl = null;
-          }
-        }
         result.add({
           'id': member['id'].toString(),
           'nombre': profile?['nombre_completo'] ?? 'Integrante',
-          'foto_url': imageUrl,
+          'foto_path': profile?['foto_path'],
           'estado': attendance[member['id'].toString()] ?? 'sin marcar',
           'justificacion': justificaciones[member['id'].toString()],
         });
+      }
+      final photoPaths = result
+          .map((member) => member['foto_path']?.toString())
+          .whereType<String>()
+          .where((path) => path.isNotEmpty)
+          .toSet();
+      final signedPhotos = await Future.wait(
+        photoPaths.map((path) async {
+          try {
+            return MapEntry(
+              path,
+              await _supabase.storage
+                  .from('coral_fotos_miembros')
+                  .createSignedUrl(path, 3600),
+            );
+          } catch (_) {
+            return MapEntry(path, '');
+          }
+        }),
+      );
+      final photoUrls = Map<String, String>.fromEntries(signedPhotos);
+      for (final member in result) {
+        final path = member['foto_path']?.toString();
+        member['foto_url'] = path == null ? null : photoUrls[path];
+        member.remove('foto_path');
       }
       result.sort(
         (a, b) => (a['nombre'] as String).compareTo(b['nombre'] as String),

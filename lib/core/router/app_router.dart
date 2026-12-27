@@ -88,9 +88,8 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/organizacion/:id/cuestionario',
-      builder: (context, state) => CuestionarioAdminScreen(
-        organizacionId: state.pathParameters['id']!,
-      ),
+      builder: (context, state) =>
+          CuestionarioAdminScreen(organizacionId: state.pathParameters['id']!),
     ),
     GoRoute(
       path: '/mi-asignacion',
@@ -123,9 +122,8 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/organizacion/:id/secretaria/tareas',
-      builder: (context, state) => TareasPendientesScreen(
-        organizacionId: state.pathParameters['id']!,
-      ),
+      builder: (context, state) =>
+          TareasPendientesScreen(organizacionId: state.pathParameters['id']!),
     ),
     GoRoute(
       path: '/organizacion/:id/calendario',
@@ -232,23 +230,29 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
       return '/login';
     }
 
-    // Obtener las membresías activas del usuario.
-    final membresias = await supabase
-        .from('organizacion_miembros')
-        .select('id, organizacion_id, estado, rol')
-        .eq('usuario_id', usuario.id);
+    // Membership and global role do not depend on each other, so load them
+    // together. Profile lookup stays after membership validation so pending
+    // applicants keep the existing request-access route.
+    final comprobaciones = await Future.wait<dynamic>(<Future<dynamic>>[
+      supabase
+          .from('organizacion_miembros')
+          .select('id, organizacion_id, estado, rol')
+          .eq('usuario_id', usuario.id),
+      supabase
+          .from('roles_globales')
+          .select('usuario_id')
+          .eq('usuario_id', usuario.id)
+          .eq('rol', 'dueno_global')
+          .eq('estado', 'activo')
+          .maybeSingle(),
+    ]);
+    final membresias = comprobaciones[0] as List<dynamic>;
 
     final membresiasActivas = membresias
         .where((m) => m['estado'] == 'activo')
         .toList();
 
-    final esDuenoGlobal = await supabase
-        .from('roles_globales')
-        .select('usuario_id')
-        .eq('usuario_id', usuario.id)
-        .eq('rol', 'dueno_global')
-        .eq('estado', 'activo')
-        .maybeSingle();
+    final esDuenoGlobal = comprobaciones[1];
     if (esDuenoGlobal != null) return '/home';
 
     // Una persona primero debe solicitar ingreso con el código de su
@@ -270,51 +274,69 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
         .toList();
     if (membresiasEvaluables.isEmpty) return '/home';
 
-    // Conserva el Inicio del líder cuando ya completó un cuestionario en al
-    // menos una de sus organizaciones. No debe quedar bloqueado por otra
-    // organización a la que también pertenece y donde aún no respondió.
-    var tieneEvaluacionVigente = false;
-    for (final membresia in membresiasEvaluables) {
-      final membresiaId = membresia['id'] as String;
-      final organizacionId = membresia['organizacion_id']?.toString();
-      Map<String, dynamic>? version;
-
-      if (organizacionId != null) {
-        final propia = await supabase
-            .from('cuestionario_versiones')
-            .select('id')
-            .eq('organizacion_id', organizacionId)
-            .eq('estado', 'publicada')
-            .order('numero_version', ascending: false)
-            .limit(1)
-            .maybeSingle();
-        if (propia != null) version = Map<String, dynamic>.from(propia);
-      }
-
-      version ??= await supabase
+    // Fetch published versions and completed evaluations in three requests
+    // instead of making two or three sequential requests per membership.
+    final organizacionIds = membresiasEvaluables
+        .map((m) => m['organizacion_id']?.toString())
+        .whereType<String>()
+        .toSet()
+        .toList();
+    final miembroIds = membresiasEvaluables
+        .map((m) => m['id'].toString())
+        .toList();
+    final consultasCuestionario = await Future.wait<dynamic>(<Future<dynamic>>[
+      supabase
           .from('cuestionario_versiones')
-          .select('id')
+          .select('id, organizacion_id, numero_version')
+          .inFilter('organizacion_id', organizacionIds)
+          .eq('estado', 'publicada')
+          .order('numero_version', ascending: false),
+      supabase
+          .from('cuestionario_versiones')
+          .select('id, organizacion_id, numero_version')
           .isFilter('organizacion_id', null)
           .eq('estado', 'publicada')
           .order('numero_version', ascending: false)
-          .limit(1)
-          .maybeSingle();
-
-      if (version == null) continue;
-
-      final evaluacionVigente = await supabase
+          .limit(1),
+      supabase
           .from('cuestionario_evaluaciones')
-          .select('id')
-          .eq('organizacion_miembro_id', membresiaId)
-          .eq('version_id', version['id'].toString())
-          .eq('estado', 'completada')
-          .limit(1)
-          .maybeSingle();
-
-      if (evaluacionVigente != null) {
-        tieneEvaluacionVigente = true;
-      }
+          .select('organizacion_miembro_id, version_id')
+          .inFilter('organizacion_miembro_id', miembroIds)
+          .eq('estado', 'completada'),
+    ]);
+    final versionesPropias = List<Map<String, dynamic>>.from(
+      consultasCuestionario[0] as List,
+    );
+    final versionesPorOrganizacion = <String, String>{};
+    for (final version in versionesPropias) {
+      versionesPorOrganizacion.putIfAbsent(
+        version['organizacion_id'].toString(),
+        () => version['id'].toString(),
+      );
     }
+    final versionesGlobales = List<Map<String, dynamic>>.from(
+      consultasCuestionario[1] as List,
+    );
+    final versionGlobal = versionesGlobales.isEmpty
+        ? null
+        : versionesGlobales.first['id'].toString();
+    final evaluaciones = List<Map<String, dynamic>>.from(
+      consultasCuestionario[2] as List,
+    );
+    final evaluacionesCompletadas = evaluaciones
+        .map((e) => '${e['organizacion_miembro_id']}::${e['version_id']}')
+        .toSet();
+
+    // Preserve the behavior: one completed evaluation in any active
+    // membership is enough to reach Home.
+    final tieneEvaluacionVigente = membresiasEvaluables.any((membresia) {
+      final organizacionId = membresia['organizacion_id']?.toString();
+      final versionId = organizacionId == null
+          ? versionGlobal
+          : versionesPorOrganizacion[organizacionId] ?? versionGlobal;
+      if (versionId == null) return false;
+      return evaluacionesCompletadas.contains('${membresia['id']}::$versionId');
+    });
 
     return tieneEvaluacionVigente ? '/home' : '/cuestionario';
   }

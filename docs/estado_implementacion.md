@@ -2,6 +2,13 @@
 
 Este documento acompaña la lista completa de producto en `vision_producto_coral.md`.
 
+## Regla de mantenimiento acordada
+
+- Cuando un arreglo o cambio ya funciona y fue confirmado, se considera estable y no se vuelve a modificar sin una necesidad concreta o una petición explícita del usuario.
+- Las mejoras nuevas deben hacerse en el área solicitada con el menor cambio posible; evitar refactorizar o alterar pantallas, rutas, consultas y permisos que ya funcionan.
+- Antes de tocar una parte estable, revisar sus dependencias y el motivo específico del cambio. Después, comprobar el flujo afectado y señalar con claridad qué se verificó y qué no.
+- No publicar una APK nueva hasta terminar y revisar el grupo de cambios pendiente.
+
 ## Implementado en el proyecto
 
 - Registro, perfil del miembro y cuestionario de 60 preguntas.
@@ -19,6 +26,7 @@ Este documento acompaña la lista completa de producto en `vision_producto_coral
 - Secretaría: cliente FCM y función Edge preparados para recordatorios de reuniones e informes pendientes. La entrega real en segundo plano requiere configurar el proyecto Firebase/APNs y programar la función según `docs/configurar_notificaciones_firebase.md`.
 - Notificaciones: bandeja personal de tareas asignadas y avisos del coro, contador de pendientes dentro de Coral y envío push por Firebase. iOS nativo requiere APNs; como alternativa sin membresía Apple, se puede usar la versión web instalada en la pantalla de inicio en iOS 16.4 o posterior.
 - Módulo del coro en progreso: registro de voz, lista por voz con foto y edad, cargos de director/subdirector, programación, edición y cancelación de ensayos, asistencia manual por ensayo, repertorio editable con letra/acordes/tonos, asignación de partes/estado de preparación y avisos publicados por dirección para los integrantes.
+- Dirección del coral: la 1.ª y 2.ª directora conservan sus permisos actuales; la 3.ª gestiona integrantes, voces y solistas; la 4.ª coordina actividades, invitaciones y aniversario desde el calendario general. La plantilla evita duplicar cargos existentes.
 
 ## Trabajo pendiente de la lista
 

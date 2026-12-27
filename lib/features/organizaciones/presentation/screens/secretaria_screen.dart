@@ -87,34 +87,34 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       _error = null;
     });
     try {
-      final puedeVer =
-          await _db.rpc(
-                'coral_puede_ver_secretaria',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final puedeEditar =
-          await _db.rpc(
-                'coral_puede_gestionar_secretaria',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final puedeAprobar =
-          await _db.rpc(
-                'coral_es_lider_org',
-                params: {'p_organizacion_id': widget.organizacionId},
-              )
-              as bool;
-      final esPrimerLider = await _db.rpc(
-            'coral_es_primer_lider_org',
-            params: {'p_organizacion_id': widget.organizacionId},
-          ) as bool;
+      final consultasIniciales = await Future.wait<dynamic>(<Future<dynamic>>[
+        _db.rpc(
+          'coral_puede_ver_secretaria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_puede_gestionar_secretaria',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_es_lider_org',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_es_primer_lider_org',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+        _db.rpc(
+          'coral_secretaria_lista_directiva',
+          params: {'p_organizacion_id': widget.organizacionId},
+        ),
+      ]);
+      final puedeVer = consultasIniciales[0] as bool;
+      final puedeEditar = consultasIniciales[1] as bool;
+      final puedeAprobar = consultasIniciales[2] as bool;
+      final esPrimerLider = consultasIniciales[3] as bool;
       final directiva = List<Map<String, dynamic>>.from(
-        await _db.rpc(
-              'coral_secretaria_lista_directiva',
-              params: {'p_organizacion_id': widget.organizacionId},
-            )
-            as List,
+        consultasIniciales[4] as List,
       );
       if (!puedeVer) {
         throw Exception('Solo Secretaría y el liderazgo pueden ver las actas.');
@@ -136,26 +136,22 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       var asistencias = <Map<String, dynamic>>[];
       var firmas = <Map<String, dynamic>>[];
       if (ids.isNotEmpty) {
-        acuerdos = List<Map<String, dynamic>>.from(
-          await _db
+        final consultasActas = await Future.wait<dynamic>(<Future<dynamic>>[
+          _db
               .from('organizacion_acta_acuerdos')
               .select(
                 'id, acta_id, descripcion, responsable, fecha_limite, estado, created_at',
               )
               .eq('organizacion_id', widget.organizacionId)
               .order('fecha_limite'),
-        );
-        adjuntos = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_acta_adjuntos')
               .select(
                 'id, acta_id, nombre_archivo, storage_path, mime_type, subido_por, created_at',
               )
               .eq('organizacion_id', widget.organizacionId)
               .order('created_at'),
-        );
-        historial = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_actas_historial')
               .select(
                 'id, acta_id, accion, antes, despues, actor_id, ocurrido_en',
@@ -163,27 +159,31 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
               .eq('organizacion_id', widget.organizacionId)
               .order('ocurrido_en', ascending: false)
               .limit(80),
-        );
-        informesCargos = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_acta_informes_cargos')
               .select('id, acta_id, cargo_id, cargo_nombre, responsable_nombre, contenido, enviado_en')
               .eq('organizacion_id', widget.organizacionId)
               .order('enviado_en'),
-        );
-        asistencias = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_acta_asistencias')
               .select('id, acta_id, cargo_id, miembro_id, cargo_nombre, miembro_nombre, estado, motivo')
               .eq('organizacion_id', widget.organizacionId),
-        );
-        firmas = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_acta_firmas')
               .select('id, acta_id, rol_firmante, firmante_id, nombre_firmante, storage_path, firmada_en')
               .eq('organizacion_id', widget.organizacionId)
               .order('firmada_en'),
+        ]);
+        acuerdos = List<Map<String, dynamic>>.from(consultasActas[0] as List);
+        adjuntos = List<Map<String, dynamic>>.from(consultasActas[1] as List);
+        historial = List<Map<String, dynamic>>.from(consultasActas[2] as List);
+        informesCargos = List<Map<String, dynamic>>.from(
+          consultasActas[3] as List,
         );
+        asistencias = List<Map<String, dynamic>>.from(
+          consultasActas[4] as List,
+        );
+        firmas = List<Map<String, dynamic>>.from(consultasActas[5] as List);
       }
       if (!mounted) return;
       setState(() {

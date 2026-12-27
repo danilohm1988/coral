@@ -33,24 +33,28 @@ class _AreaServicioModuloScreenState extends State<AreaServicioModuloScreen> {
     try {
       final usuarioId = _db.auth.currentUser?.id;
       if (usuarioId == null) throw Exception('Inicia sesión para continuar.');
-      final membresia = await _db
-          .from('organizacion_miembros')
-          .select('id')
-          .eq('organizacion_id', widget.organizacionId)
-          .eq('usuario_id', usuarioId)
-          .eq('estado', 'activo')
-          .maybeSingle();
+      final resultados = await Future.wait<dynamic>(<Future<dynamic>>[
+        _db
+            .from('organizacion_miembros')
+            .select('id')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('usuario_id', usuarioId)
+            .eq('estado', 'activo')
+            .maybeSingle(),
+        _db
+            .from('cuestionario_areas_servicio')
+            .select('codigo, nombre, descripcion, activo')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('codigo', widget.codigo)
+            .eq('activo', true)
+            .maybeSingle(),
+      ]);
+      final membresia = resultados[0];
       if (membresia == null) {
         throw Exception('Necesitas una membresía activa en esta organización.');
       }
 
-      final area = await _db
-          .from('cuestionario_areas_servicio')
-          .select('codigo, nombre, descripcion, activo')
-          .eq('organizacion_id', widget.organizacionId)
-          .eq('codigo', widget.codigo)
-          .eq('activo', true)
-          .maybeSingle();
+      final area = resultados[1];
       if (area == null) throw Exception('Esta área ya no está activa.');
 
       if (!mounted) return;

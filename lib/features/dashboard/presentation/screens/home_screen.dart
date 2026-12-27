@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/services/app_update_service.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -31,6 +33,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _cargando = true;
   bool _esDuenoGlobal = false;
   bool _operando = false;
+  bool _avisoActualizacionMostrado = false;
   int _notificacionesSinLeer = 0;
   String? _error;
 
@@ -70,6 +73,66 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _cargarDatos();
+    _revisarActualizacion();
+  }
+
+  Future<void> _revisarActualizacion() async {
+    final actualizacion =
+        await AppUpdateService.buscarActualizacionAndroid();
+    if (!mounted || actualizacion == null || _avisoActualizacionMostrado) {
+      return;
+    }
+    _avisoActualizacionMostrado = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Hay una nueva actualización de Coral'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Versión ${actualizacion.version} disponible.'),
+                if (actualizacion.notes.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(actualizacion.notes),
+                ],
+                const SizedBox(height: 12),
+                const Text(
+                  'Al descargar el APK, Android te pedirá confirmar la instalación.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Más tarde'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
+                final abierta = await launchUrl(
+                  Uri.parse(actualizacion.downloadUrl),
+                  mode: LaunchMode.externalApplication,
+                );
+                if (!abierta && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('No se pudo abrir la descarga del APK.'),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.download_outlined),
+              label: const Text('Descargar'),
+            ),
+          ],
+        ),
+      );
+    });
   }
 
   Future<void> _cargarDatos() async {
@@ -96,26 +159,34 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final esGlobal = rol != null;
 
-      if (esGlobal) {
-        await _cargarTodasLasOrganizaciones();
-        await _cargarSolicitudesGlobales();
-        _misAfinidades = [];
-      } else {
-        await _cargarOrganizacionesDelUsuario(user.id);
-        await _cargarMisAfinidades();
-        await _cargarAvisosSuscripcion();
+      var notificacionesSinLeer = 0;
+      Future<void> cargarNotificaciones() async {
+        try {
+          final notificaciones = await _supabase
+              .from('coral_notificaciones')
+              .select('id')
+              .eq('usuario_id', user.id)
+              .isFilter('leida_en', null);
+          notificacionesSinLeer = notificaciones.length;
+        } catch (_) {
+          // The home screen stays available if the inbox is not configured.
+        }
       }
 
-      var notificacionesSinLeer = 0;
-      try {
-        final notificaciones = await _supabase
-            .from('coral_notificaciones')
-            .select('id')
-            .eq('usuario_id', user.id)
-            .isFilter('leida_en', null);
-        notificacionesSinLeer = notificaciones.length;
-      } catch (_) {
-        // La pantalla principal sigue disponible si el inbox todavía no está configurado.
+      if (esGlobal) {
+        await Future.wait([
+          _cargarTodasLasOrganizaciones(),
+          _cargarSolicitudesGlobales(),
+          cargarNotificaciones(),
+        ]);
+        _misAfinidades = [];
+      } else {
+        await Future.wait([
+          _cargarOrganizacionesDelUsuario(user.id),
+          _cargarMisAfinidades(),
+          _cargarAvisosSuscripcion(),
+          cargarNotificaciones(),
+        ]);
       }
 
       if (!mounted) return;

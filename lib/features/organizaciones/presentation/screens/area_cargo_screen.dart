@@ -36,22 +36,28 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
     try {
       final uid = _db.auth.currentUser?.id;
       if (uid == null) throw Exception('Inicia sesión para continuar.');
-      final membresia = await _db
-          .from('organizacion_miembros')
-          .select('id')
-          .eq('organizacion_id', widget.organizacionId)
-          .eq('usuario_id', uid)
-          .eq('estado', 'activo')
-          .maybeSingle();
+      final resultadosIniciales = await Future.wait<dynamic>(
+        <Future<dynamic>>[
+          _db
+              .from('organizacion_miembros')
+              .select('id')
+              .eq('organizacion_id', widget.organizacionId)
+              .eq('usuario_id', uid)
+              .eq('estado', 'activo')
+              .maybeSingle(),
+          _db
+              .from('organizacion_cargos_directiva')
+              .select('id, nombre, tareas, asignado_miembro_id')
+              .eq('id', widget.cargoId)
+              .eq('organizacion_id', widget.organizacionId)
+              .maybeSingle(),
+        ],
+      );
+      final membresia = resultadosIniciales[0];
       if (membresia == null) {
         throw Exception('No tienes membresía activa en esta organización.');
       }
-      final cargo = await _db
-          .from('organizacion_cargos_directiva')
-          .select('id, nombre, tareas, asignado_miembro_id')
-          .eq('id', widget.cargoId)
-          .eq('organizacion_id', widget.organizacionId)
-          .maybeSingle();
+      final cargo = resultadosIniciales[1];
       if (cargo == null) throw Exception('No se encontró esta cartera.');
       final miembroId = membresia['id'].toString();
       var tieneAcceso = cargo['asignado_miembro_id']?.toString() == miembroId;
@@ -74,16 +80,14 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       var actasPendientes = <Map<String, dynamic>>[];
       var informesEnviados = <Map<String, dynamic>>[];
       if (esTitular) {
-        actasPendientes = List<Map<String, dynamic>>.from(
-          await _db
+        final informes = await Future.wait<dynamic>(<Future<dynamic>>[
+          _db
               .from('organizacion_actas')
               .select('id, titulo, fecha_reunion, fecha_consenso')
               .eq('organizacion_id', widget.organizacionId)
               .eq('estado', 'borrador')
               .order('fecha_reunion'),
-        );
-        informesEnviados = List<Map<String, dynamic>>.from(
-          await _db
+          _db
               .from('organizacion_acta_informes_cargos')
               .select(
                 'id, acta_id, cargo_id, cargo_nombre, responsable_nombre, contenido, enviado_en',
@@ -91,6 +95,10 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
               .eq('organizacion_id', widget.organizacionId)
               .eq('cargo_id', widget.cargoId)
               .order('enviado_en', ascending: false),
+        ]);
+        actasPendientes = List<Map<String, dynamic>>.from(informes[0] as List);
+        informesEnviados = List<Map<String, dynamic>>.from(
+          informes[1] as List,
         );
       }
       if (!mounted) return;
@@ -311,6 +319,9 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
     final nombre = cargo['nombre']?.toString() ?? 'Cartera';
     final tareas = cargo['tareas']?.toString().trim() ?? '';
     final esPrimeraDirectoraCoral = _esPrimeraDirectoraCoral(nombre);
+    final esSegundaDirectoraCoral = _esSegundaDirectoraCoral(nombre);
+    final esTerceraDirectoraCoral = _esTerceraDirectoraCoral(nombre);
+    final esCuartaDirectoraCoral = _esCuartaDirectoraCoral(nombre);
     final esLiderMusicos = _esLiderMusicos(nombre);
     return Scaffold(
       appBar: AppBar(title: Text(nombre)),
@@ -341,7 +352,7 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
                 ),
               ),
             ),
-          if (esPrimeraDirectoraCoral) ...[
+          if (esPrimeraDirectoraCoral || esSegundaDirectoraCoral) ...[
             Text(
               'Gestión del coral',
               style: Theme.of(context).textTheme.titleMedium,
@@ -382,6 +393,60 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push(
                   '/organizacion/${widget.organizacionId}/coro/repertorio',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (esTerceraDirectoraCoral) ...[
+            Text(
+              'Integrantes y voces',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.groups_2_outlined),
+                title: const Text('Integrantes, voces y músicos'),
+                subtitle: const Text(
+                  'Actualizar los rangos de voz y la participación de los músicos.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () =>
+                    context.push('/organizacion/${widget.organizacionId}/coro'),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.library_music_outlined),
+                title: const Text('Asignar solistas'),
+                subtitle: const Text(
+                  'Elegir quiénes cantarán como solistas en las canciones del repertorio.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/coro/repertorio',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (esCuartaDirectoraCoral) ...[
+            Text(
+              'Actividades e invitaciones',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.calendar_month_outlined),
+                title: const Text('Calendario general'),
+                subtitle: const Text(
+                  'Agendar invitaciones, presentaciones y el aniversario del coral.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/calendario',
                 ),
               ),
             ),
@@ -509,6 +574,38 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
         normalizado.contains('primera directora del coral') ||
         normalizado.contains('primer directora del coral');
   }
+
+  bool _esSegundaDirectoraCoral(String nombre) {
+    final normalizado = _normalizarCargo(nombre);
+    return normalizado.contains('2da directora del coral') ||
+        normalizado.contains('2do directora del coral') ||
+        normalizado.contains('segunda directora del coral') ||
+        normalizado.contains('segundo directora del coral');
+  }
+
+  bool _esTerceraDirectoraCoral(String nombre) {
+    final normalizado = _normalizarCargo(nombre);
+    return normalizado.contains('3ra directora del coral') ||
+        normalizado.contains('3er directora del coral') ||
+        normalizado.contains('tercera directora del coral') ||
+        normalizado.contains('tercer directora del coral');
+  }
+
+  bool _esCuartaDirectoraCoral(String nombre) {
+    final normalizado = _normalizarCargo(nombre);
+    return normalizado.contains('4ta directora del coral') ||
+        normalizado.contains('4to directora del coral') ||
+        normalizado.contains('cuarta directora del coral') ||
+        normalizado.contains('cuarto directora del coral');
+  }
+
+  String _normalizarCargo(String nombre) => nombre
+      .toLowerCase()
+      .replaceAll('á', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ú', 'u');
 
   bool _esLiderMusicos(String nombre) {
     final normalizado = nombre

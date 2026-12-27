@@ -68,75 +68,42 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
           .eq('organizacion_miembro_id', id)
           .maybeSingle();
       final puedeGestionar = await _supabase.rpc(
-        'coral_puede_gestionar_modulo',
-        params: {'p_organizacion_id': widget.organizacionId, 'p_modulo': 'coro'},
+        'coral_puede_gestionar_integrantes_coro',
+        params: {'p_organizacion_id': widget.organizacionId},
       ) as bool;
       var filas = <Map<String, dynamic>>[];
       if (puedeGestionar) {
-        final miembros = await _supabase
-            .from('organizacion_miembros')
-            .select('id, usuario_id')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('estado', 'activo');
-        final ids = miembros.map((m) => m['id'].toString()).toList();
-        if (ids.isNotEmpty) {
-          final voces = await _supabase
-              .from('coro_integrantes')
-              .select('organizacion_miembro_id, voz, cargo')
-              .eq('organizacion_id', widget.organizacionId)
-              .inFilter('organizacion_miembro_id', ids);
-          final vocesPorMiembro = {
-            for (final fila in voces)
-              fila['organizacion_miembro_id'].toString(): fila['voz'].toString(),
-          };
-          final cargosPorMiembro = {
-            for (final fila in voces)
-              fila['organizacion_miembro_id'].toString():
-                  fila['cargo']?.toString() ?? 'integrante',
-          };
-          final usuarios =
-              miembros.map((m) => m['usuario_id'].toString()).toList();
-          final perfiles = await _supabase
-              .from('perfiles_miembros')
-              .select(
-                'usuario_id, nombre_completo, fecha_nacimiento, foto_path',
-              )
-              .inFilter('usuario_id', usuarios);
-          final perfilesPorUsuario = {
-            for (final perfil in perfiles)
-              perfil['usuario_id'].toString(): perfil,
-          };
-          for (final m in miembros) {
-            final uid = m['usuario_id'].toString();
-            final perfil = perfilesPorUsuario[uid];
-            final fotoPath = perfil?['foto_path']?.toString();
-            String? fotoUrl;
-            if (fotoPath != null && fotoPath.isNotEmpty) {
-              try {
-                fotoUrl = await _supabase.storage
-                    .from('coral_fotos_miembros')
-                    .createSignedUrl(fotoPath, 3600);
-              } catch (_) {
-                fotoUrl = null;
-              }
+        final integrantes = await _supabase.rpc(
+          'coral_coro_lista_integrantes',
+          params: {'p_organizacion_id': widget.organizacionId},
+        );
+        for (final integrante in List<Map<String, dynamic>>.from(integrantes)) {
+          final fotoPath = integrante['foto_path']?.toString();
+          String? fotoUrl;
+          if (fotoPath != null && fotoPath.isNotEmpty) {
+            try {
+              fotoUrl = await _supabase.storage
+                  .from('coral_fotos_miembros')
+                  .createSignedUrl(fotoPath, 3600);
+            } catch (_) {
+              fotoUrl = null;
             }
-            filas.add({
-              'id': m['id'].toString(),
-              'nombre': perfil?['nombre_completo'] ?? 'Integrante',
-              'foto_url': fotoUrl,
-              'edad': _edad(perfil?['fecha_nacimiento']),
-              'voz': vocesPorMiembro[m['id'].toString()] ?? 'pendiente',
-              'cargo': cargosPorMiembro[m['id'].toString()] ?? 'integrante',
-            });
           }
-          filas.sort((a, b) {
-            final voz = _voces.indexOf(a['voz'] as String)
-                .compareTo(_voces.indexOf(b['voz'] as String));
-            return voz != 0
-                ? voz
-                : (a['nombre'] as String).compareTo(b['nombre'] as String);
+          filas.add({
+            'id': integrante['organizacion_miembro_id'].toString(),
+            'nombre': integrante['nombre']?.toString() ?? 'Integrante',
+            'foto_url': fotoUrl,
+            'edad': _edad(integrante['fecha_nacimiento']),
+            'voz': integrante['voz']?.toString() ?? 'pendiente',
           });
         }
+        filas.sort((a, b) {
+          final voz = _voces.indexOf(a['voz'] as String)
+              .compareTo(_voces.indexOf(b['voz'] as String));
+          return voz != 0
+              ? voz
+              : (a['nombre'] as String).compareTo(b['nombre'] as String);
+        });
       }
       if (!mounted) return;
       setState(() {
@@ -203,36 +170,6 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('No se pudo guardar: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _guardando = false);
-    }
-  }
-
-  Future<void> _guardarCargo(String miembroId, String cargo) async {
-    setState(() => _guardando = true);
-    try {
-      await _supabase.rpc(
-        'coral_asignar_cargo_coro',
-        params: {
-          'p_organizacion_id': widget.organizacionId,
-          'p_organizacion_miembro_id': miembroId,
-          'p_cargo': cargo,
-        },
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cargo guardado.')),
-      );
-      await _cargar();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'No se pudo guardar el cargo. Comprueba que no haya otra persona con ese cargo. ($e)',
-          ),
-        ),
       );
     } finally {
       if (mounted) setState(() => _guardando = false);
@@ -391,48 +328,6 @@ class _CoroIntegrantesScreenState extends State<CoroIntegrantesScreen> {
                                 ),
                               ),
                         ],
-                      const SizedBox(height: 18),
-                      Text(
-                        'Dirección del coro',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      for (final miembro in _integrantes)
-                        Card(
-                          child: ListTile(
-                            title: Text(miembro['nombre'] as String),
-                            subtitle: Text(
-                              _nombres[miembro['voz']] ?? 'Voz pendiente',
-                            ),
-                            trailing: DropdownButton<String>(
-                              value: miembro['cargo'] as String,
-                              underline: const SizedBox.shrink(),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'integrante',
-                                  child: Text('Integrante'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'director',
-                                  child: Text('Director'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'subdirector',
-                                  child: Text('Subdirector'),
-                                ),
-                              ],
-                              onChanged: _guardando
-                                  ? null
-                                  : (cargo) {
-                                      if (cargo != null) {
-                                        _guardarCargo(
-                                          miembro['id'] as String,
-                                          cargo,
-                                        );
-                                      }
-                                    },
-                            ),
-                          ),
-                        ),
                     ],
                   ],
                 ),
