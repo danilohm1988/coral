@@ -7,7 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.onLoginSuccess});
+
+  /// Called when a parent screen owns the post-login destination.
+  final VoidCallback? onLoginSuccess;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -98,7 +101,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
       final recordarUsuario = _rememberMe;
-      context.go('/inicio');
+      final onLoginSuccess = widget.onLoginSuccess;
+      if (onLoginSuccess != null) {
+        onLoginSuccess();
+      } else {
+        context.go('/inicio');
+      }
       // Persisting the optional remembered username must not hold up web
       // navigation after Supabase has already authenticated the user.
       unawaited(_guardarUsuarioRecordado(inputText, recordarUsuario));

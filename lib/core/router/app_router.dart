@@ -29,7 +29,6 @@ import '../../features/organizaciones/presentation/screens/tesoreria_screen.dart
 import '../../features/organizaciones/presentation/screens/secretaria_screen.dart';
 import '../../features/organizaciones/presentation/screens/tareas_pendientes_screen.dart';
 import '../../features/organizaciones/presentation/screens/area_cargo_screen.dart';
-import '../../features/organizaciones/presentation/screens/area_servicio_modulo_screen.dart';
 import '../../features/organizaciones/presentation/screens/calendario_organizacion_screen.dart';
 
 final appRouter = GoRouter(
@@ -137,13 +136,6 @@ final appRouter = GoRouter(
       builder: (context, state) => AreaCargoScreen(
         organizacionId: state.pathParameters['id']!,
         cargoId: state.pathParameters['cargoId']!,
-      ),
-    ),
-    GoRoute(
-      path: '/organizacion/:id/area-servicio/:codigo',
-      builder: (context, state) => AreaServicioModuloScreen(
-        organizacionId: state.pathParameters['id']!,
-        codigo: state.pathParameters['codigo']!,
       ),
     ),
     GoRoute(
@@ -342,6 +334,7 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
   }
 
   void _reintentar() {
+    if (!mounted) return;
     setState(() {
       _destinoFuture = _determinarDestino();
     });
@@ -399,7 +392,7 @@ class _InicioCoralScreenState extends State<InicioCoralScreen> {
 
         switch (snapshot.data) {
           case '/login':
-            return const LoginScreen();
+            return LoginScreen(onLoginSuccess: _reintentar);
           case '/perfil-miembro':
             return const PerfilMiembroScreen();
           case '/cuestionario':

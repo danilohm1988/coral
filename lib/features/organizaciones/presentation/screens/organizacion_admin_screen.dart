@@ -21,11 +21,10 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
   String? rol;
   Set<String> permisos = {};
   bool puedeAdministrarDirectiva = false;
-  bool puedeVerTesoreria = false;
+  bool puedeVerResumenTesoreria = false;
   bool puedeVerSecretaria = false;
   bool puedeVerTareas = false;
   List<Map<String, dynamic>> misCarteras = [];
-  List<Map<String, dynamic>> areasServicio = [];
   Map<String, Map<String, dynamic>> carterasPorAreaServicio = {};
 
   @override
@@ -55,28 +54,22 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
       }
 
       final miembroId = membresia['id'].toString();
+      final rolMiembro = (membresia['rol']?.toString() ?? '').toLowerCase();
+      final esAdminOrganizacion =
+          rolMiembro == 'propietario' || rolMiembro == 'administrador';
       const modulos = ['miembros', 'invitaciones', 'asignaciones', 'coro'];
       final carga = await Future.wait<dynamic>(<Future<dynamic>>[
         supabase
             .from('organizacion_cargos_directiva')
-            .select('id, nombre, tareas, asignado_miembro_id')
+            .select(
+              'id, nombre, tareas, afinidad_codigo, permisos, asignado_miembro_id',
+            )
             .eq('organizacion_id', widget.organizacionId),
-        supabase
-            .from('organizacion_cargo_apoyos')
-            .select('cargo_id')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('organizacion_miembro_id', miembroId),
         supabase
             .from('organizaciones')
             .select('id, nombre, descripcion, estado')
             .eq('id', widget.organizacionId)
             .single(),
-        supabase
-            .from('cuestionario_areas_servicio')
-            .select('codigo, nombre, descripcion, orden')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('activo', true)
-            .order('orden'),
         for (final modulo in modulos)
           supabase.rpc(
             'coral_puede_gestionar_modulo',
@@ -86,22 +79,13 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
             },
           ),
         supabase.rpc(
-          'coral_es_lider_org',
-          params: {'p_organizacion_id': widget.organizacionId},
-        ),
-        supabase.rpc(
-          'coral_puede_ver_secretaria',
-          params: {'p_organizacion_id': widget.organizacionId},
-        ),
-        supabase.rpc(
           'coral_puede_ver_tareas',
           params: {'p_organizacion_id': widget.organizacionId},
         ),
         supabase.rpc(
-          'coral_puede_ver_tesoreria',
+          'coral_puede_ver_resumen_tesoreria',
           params: {'p_organizacion_id': widget.organizacionId},
         ),
-        supabase.rpc('coral_mis_afinidades'),
       ]);
 
       final cargosDirectiva = List<Map<String, dynamic>>.from(carga[0] as List);
@@ -109,87 +93,48 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
           .where((cargo) => cargo['asignado_miembro_id']?.toString() == miembroId)
           .map((cargo) => {...cargo, 'es_titular': true})
           .toList();
-      final apoyos = carga[1] as List;
-      final idsApoyo = apoyos
-          .map((apoyo) => apoyo['cargo_id'].toString())
-          .where((id) => !cargosPropios.any((cargo) => cargo['id'].toString() == id))
-          .toList();
-      final cargosApoyo = cargosDirectiva
-          .where((cargo) => idsApoyo.contains(cargo['id'].toString()))
-          .map((cargo) => {...cargo, 'es_titular': false})
-          .toList();
-      final carterasUsuario = [...cargosPropios, ...cargosApoyo];
+      // Solo la persona titular asignada ve y usa el módulo del cargo.
+      final carterasUsuario = cargosPropios;
       final carterasPorArea = <String, Map<String, dynamic>>{};
       for (final cargo in carterasUsuario) {
-        final codigo = _codigoAreaServicioDeCargo(cargo['nombre']?.toString());
+        final codigo = _codigoAfinidadCargo(cargo) ??
+            _codigoAreaServicioDeCargo(cargo['nombre']?.toString());
         if (codigo != null) carterasPorArea.putIfAbsent(codigo, () => cargo);
       }
-      final carterasPersonales = carterasUsuario
-          .where((cargo) =>
-              _codigoAreaServicioDeCargo(cargo['nombre']?.toString()) == null)
-          .toList();
+      final carterasPersonales = carterasUsuario;
 
-      final areas = List<Map<String, dynamic>>.from(
-        carga[3] as List,
-      ).where((area) => area['codigo']?.toString() != 'ALB').toList();
-      final cargoServicioPorCodigo = <String, Map<String, dynamic>>{};
-      for (final cargo in cargosDirectiva) {
-        final codigo = _codigoAreaServicioDeCargo(cargo['nombre']?.toString());
-        if (codigo != null) {
-          cargoServicioPorCodigo.putIfAbsent(codigo, () => cargo);
+      final puedeVerTareas = carga[6] as bool;
+      final puedeVerTesoreria = carga[7] as bool;
+      final permisosAsignados = <String>{};
+      if (esAdminOrganizacion) {
+        for (var i = 0; i < modulos.length; i++) {
+          if (carga[2 + i] == true) permisosAsignados.add(modulos[i]);
+        }
+      } else {
+        for (final cargo in cargosPropios) {
+          final valores = cargo['permisos'];
+          if (valores is List) {
+            permisosAsignados.addAll(valores.map((v) => v.toString()));
+          }
         }
       }
-      final areasConCargos = areas.map((area) {
-        final cargo = cargoServicioPorCodigo[area['codigo']?.toString()];
-        if (cargo == null) return area;
-        return {
-          ...area,
-          'cargo_id': cargo['id'],
-          'cargo_nombre': cargo['nombre'],
-          'cargo_tareas': cargo['tareas'],
-        };
-      }).toList();
-
-      final resultados = carga.sublist(4, 8);
-      final puedeGestionar = carga[8] as bool;
-      final puedeVerSecretaria = carga[9] as bool;
-      final puedeVerTareas = carga[10] as bool;
-      final puedeVerTesoreria = carga[11] as bool;
-      final afinidades = List<Map<String, dynamic>>.from(carga[12] as List);
-      final codigosAfinidadAsignados = afinidades
-          .where(
-            (afinidad) =>
-                afinidad['organizacion_id']?.toString() ==
-                    widget.organizacionId &&
-                afinidad['es_asignada'] == true,
-          )
-          .map((afinidad) => afinidad['afinidad_codigo']?.toString())
-          .whereType<String>()
-          .toSet();
-      final codigosServicioVisibles = <String>{
-        ...codigosAfinidadAsignados,
-        ...carterasPorArea.keys,
-      };
+      final puedeVerSecretaria = carterasUsuario.any((cargo) {
+        final nombre = cargo['nombre']?.toString().toLowerCase() ?? '';
+        return nombre.startsWith('secretaria') ||
+            nombre.startsWith('secretario');
+      });
       if (!mounted) return;
 
       setState(() {
         rol = membresia['rol'] as String?;
-        organizacion = Map<String, dynamic>.from(carga[2] as Map);
-        permisos = {
-          for (var i = 0; i < modulos.length; i++)
-            if (resultados[i] == true) modulos[i],
-        };
-        puedeAdministrarDirectiva = puedeGestionar;
-        this.puedeVerTesoreria = puedeVerTesoreria;
+        organizacion = Map<String, dynamic>.from(carga[1] as Map);
+        permisos = permisosAsignados;
+        puedeAdministrarDirectiva = esAdminOrganizacion;
+        puedeVerResumenTesoreria = puedeVerTesoreria;
         this.puedeVerSecretaria = puedeVerSecretaria;
         this.puedeVerTareas = puedeVerTareas;
         misCarteras = carterasPersonales;
         carterasPorAreaServicio = carterasPorArea;
-        areasServicio = areasConCargos.where((area) {
-          final codigo = area['codigo']?.toString();
-          return puedeGestionar ||
-              (codigo != null && codigosServicioVisibles.contains(codigo));
-        }).toList();
         cargando = false;
       });
     } catch (e) {
@@ -260,27 +205,63 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
       );
       return;
     }
-    if (codigo == 'ALB') {
-      _abrirCoro();
-      return;
-    }
-    context.push(
-      '/organizacion/${widget.organizacionId}/area-servicio/$codigo',
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Este módulo aparece cuando tienes el cargo asignado.'),
+      ),
     );
   }
 
   String? _codigoAreaServicioDeCargo(String? nombre) {
-    final texto = (nombre ?? '').toLowerCase().trim();
-    if (texto == 'encargado de discipulado') return 'ENS';
+    final texto = (nombre ?? '')
+        .toLowerCase()
+        .trim()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u');
+    if (texto == 'encargado de evangelismo') return 'EVA';
+    if (texto == 'encargado de logistica') return 'LOG';
+    if (texto == 'encargado de discipulado' ||
+        texto == 'encargado de consolidacion y nuevos convertidos') {
+      return 'ENS';
+    }
     if (texto == 'encargado de ayunos y vigilias' ||
         texto == 'encargado de ayuno y vigilia') {
       return 'AYV';
     }
-    if (texto == 'encargado de intercesión' ||
-        texto == 'encargado de intercesion') {
-      return 'INT';
-    }
+    if (texto == 'encargado de intercesion') return 'INT';
+    if (texto == 'encargado de redes sociales') return 'ADM';
+    if (texto == 'encargado de decoracion y ambientacion') return 'DEC';
+    if (texto == 'encargado de multimedia y proyeccion') return 'MUL';
     return null;
+  }
+
+  String? _codigoAfinidadCargo(Map<String, dynamic> cargo) {
+    final valor = cargo['afinidad_codigo']?.toString().trim();
+    return valor == null || valor.isEmpty ? null : valor.toUpperCase();
+  }
+
+  bool _esCargoDeMusicaOAlabanza(String? nombre) {
+    final texto = (nombre ?? '')
+        .toLowerCase()
+        .trim()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u');
+    return texto.contains('1ra directora del coral') ||
+        texto.contains('1er directora del coral') ||
+        texto.contains('primera directora del coral') ||
+        texto.contains('primer directora del coral') ||
+        texto.contains('2da directora del coral') ||
+        texto.contains('2do directora del coral') ||
+        texto.contains('segunda directora del coral') ||
+        texto.contains('segundo directora del coral') ||
+        texto.contains('lider de musicos') ||
+        texto.contains('lider de alabanza');
   }
 
   @override
@@ -306,6 +287,16 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
     final descripcion = organizacion?['descripcion'] ?? '';
 
     final estado = organizacion?['estado'] ?? 'desconocido';
+    final tieneCarteraTesoreria = misCarteras.any((cartera) {
+      final nombreCartera = cartera['nombre']?.toString().toLowerCase() ?? '';
+      return nombreCartera.startsWith('tesorero') ||
+          nombreCartera.startsWith('tesorera');
+    });
+    final carterasVisibles = misCarteras.where((cartera) {
+      final nombreCartera = cartera['nombre']?.toString().toLowerCase() ?? '';
+      return !nombreCartera.startsWith('tesorero') &&
+          !nombreCartera.startsWith('tesorera');
+    }).toList();
 
     return Scaffold(
       appBar: AppBar(title: Text(nombre.toString())),
@@ -365,50 +356,28 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 ),
               ),
             ),
-
-            if (areasServicio.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              Text(
-                'Áreas de servicio',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Módulos de las áreas de afinidad de esta organización.',
-              ),
-              const SizedBox(height: 8),
-              ...areasServicio.map((area) {
-                final nombre = area['nombre']?.toString() ?? 'Área de servicio';
-                final descripcion = area['descripcion']?.toString().trim() ?? '';
-                final cargoNombre = area['cargo_nombre']?.toString();
-                final cargoTareas = area['cargo_tareas']?.toString().trim() ?? '';
-                final subtitulo = [
-                  if (descripcion.isNotEmpty) descripcion,
-                  if (cargoTareas.isNotEmpty) cargoTareas,
-                ].join('\n');
-                return Card(
-                  child: ListTile(
-                    leading: Icon(_iconoAreaServicio(area['codigo']?.toString())),
-                    title: Text(cargoNombre ?? nombre),
-                    subtitle: Text(
-                      cargoNombre == null
-                          ? (subtitulo.isEmpty ? 'Abrir módulo de trabajo.' : subtitulo)
-                          : '$nombre${subtitulo.isEmpty ? '' : '\n$subtitulo'}',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _abrirAreaServicio(
-                      area['codigo'].toString(),
-                    ),
+            if (puedeVerResumenTesoreria || puedeAdministrarDirectiva)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.account_balance_wallet_outlined),
+                  title: Text(
+                    tieneCarteraTesoreria ? 'Tesorería' : 'Saldo en caja',
                   ),
-                );
-              }),
-            ],
+                  subtitle: Text(
+                    tieneCarteraTesoreria
+                        ? 'Abrir tu módulo de Tesorería.'
+                        : 'Consultar el monto disponible en caja.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _abrirTesoreria,
+                ),
+              ),
 
-            if (misCarteras.isNotEmpty) ...[
+            if (carterasVisibles.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text('Mis áreas de trabajo', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 4),
-              ...misCarteras.map((cartera) {
+              ...carterasVisibles.map((cartera) {
                 final nombreCartera = cartera['nombre'].toString();
                 final esTesoreria = cartera['es_titular'] == true &&
                     nombreCartera.toLowerCase().startsWith('tesorer');
@@ -427,6 +396,14 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                     onTap: () {
                       if (esTesoreria) {
                         _abrirTesoreria();
+                      } else if (_esCargoDeMusicaOAlabanza(nombreCartera)) {
+                        _abrirCoro();
+                      } else if (_codigoAreaServicioDeCargo(nombreCartera) !=
+                          null) {
+                        _abrirAreaServicio(
+                          _codigoAfinidadCargo(cartera) ??
+                              _codigoAreaServicioDeCargo(nombreCartera)!,
+                        );
                       } else {
                         context.push(
                           '/organizacion/${widget.organizacionId}/cartera/${cartera['id']}',
@@ -451,19 +428,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _abrirInvitaciones,
-                ),
-              ),
-
-            if (permisos.contains('coro') && !puedeAdministrarDirectiva)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.mic_none_outlined),
-                  title: const Text('Equipos de música y alabanza'),
-                  subtitle: const Text(
-                    'Coordinar a las directoras, músicos, líderes de alabanza, ensayos e integrantes.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _abrirCoro,
                 ),
               ),
 
@@ -524,19 +488,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 ),
               ),
 
-            if (puedeVerTesoreria)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.account_balance_wallet_outlined),
-                  title: const Text('Tesorería'),
-                  subtitle: const Text(
-                    'Ver actividades, ganancia neta y saldo de caja.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _abrirTesoreria,
-                ),
-              ),
-
             if (puedeVerSecretaria)
               Card(
                 child: ListTile(
@@ -571,22 +522,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
         ),
       ),
     );
-  }
-
-  IconData _iconoAreaServicio(String? codigo) {
-    switch (codigo) {
-      case 'ALB': return Icons.mic_none_outlined;
-      case 'EVA': return Icons.campaign_outlined;
-      case 'ENS': return Icons.menu_book_outlined;
-      case 'CON': return Icons.waving_hand_outlined;
-      case 'AYV': return Icons.nightlight_outlined;
-      case 'LOG': return Icons.inventory_2_outlined;
-      case 'INT': return Icons.volunteer_activism_outlined;
-      case 'ADM': return Icons.share_outlined;
-      case 'DEC': return Icons.auto_awesome_outlined;
-      case 'MUL': return Icons.present_to_all_outlined;
-      default: return Icons.work_outline;
-    }
   }
 
   Widget _modulo(String titulo, IconData icono) {

@@ -60,23 +60,12 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       final cargo = resultadosIniciales[1];
       if (cargo == null) throw Exception('No se encontró esta cartera.');
       final miembroId = membresia['id'].toString();
-      var tieneAcceso = cargo['asignado_miembro_id']?.toString() == miembroId;
-      if (!tieneAcceso) {
-        final apoyo = await _db
-            .from('organizacion_cargo_apoyos')
-            .select('id')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('cargo_id', widget.cargoId)
-            .eq('organizacion_miembro_id', miembroId)
-            .maybeSingle();
-        tieneAcceso = apoyo != null;
-      }
-      if (!tieneAcceso) {
+      final esTitular = cargo['asignado_miembro_id']?.toString() == miembroId;
+      if (!esTitular) {
         throw Exception(
-          'Esta área solo está disponible para su responsable y equipo de apoyo.',
+          'Esta área solo está disponible para la persona titular asignada.',
         );
       }
-      final esTitular = cargo['asignado_miembro_id']?.toString() == miembroId;
       var actasPendientes = <Map<String, dynamic>>[];
       var informesEnviados = <Map<String, dynamic>>[];
       if (esTitular) {

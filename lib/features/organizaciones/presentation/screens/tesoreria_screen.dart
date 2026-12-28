@@ -99,7 +99,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
             .eq('organizacion_id', widget.organizacionId)
             .eq('asignado_miembro_id', miembroId),
         _db.rpc(
-          'coral_puede_ver_tesoreria',
+          'coral_puede_ver_resumen_tesoreria',
           params: {'p_organizacion_id': widget.organizacionId},
         ),
         _db.rpc(
@@ -150,8 +150,11 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
               (c) => c['nombre'].toString().toLowerCase().startsWith('tesorer'),
             )
           : (cargos.isEmpty ? null : cargos.first);
-      final puedeVer = consultasIniciales[2] as bool;
+      final puedeVerResumen = consultasIniciales[2] as bool;
       final puedeEditar = consultasIniciales[3] as bool;
+      if (!puedeVerResumen) {
+        throw Exception('No tienes acceso al resumen de Tesorería.');
+      }
       final resumenCompleto = List<Map<String, dynamic>>.from(
         consultasIniciales[4] as List,
       );
@@ -171,7 +174,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       var auditoria = <Map<String, dynamic>>[];
       var solicitudesGasto = <Map<String, dynamic>>[];
       var cierres = <Map<String, dynamic>>[];
-      if (puedeVer) {
+      if (puedeEditar) {
         final detalles = await Future.wait<dynamic>(<Future<dynamic>>[
           _cargarPersonasOrganizacion(),
           _db
@@ -332,7 +335,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _puedeVerDetalle = puedeVer;
+        _puedeVerDetalle = puedeEditar;
         _puedeEditar = puedeEditar;
         _miembroId = miembroId;
         _cargoId = cargo?['id']?.toString();
@@ -2339,6 +2342,53 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           _grupoLibro(actividad['nombre'].toString(), relacionados),
         );
       }
+    }
+    if (!_cargando && _error == null && !_puedeVerDetalle) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Tesorería'),
+          actions: [
+            IconButton(
+              tooltip: 'Actualizar saldo',
+              onPressed: _cargar,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Saldo en caja',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _dinero(_saldoPublico),
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
     }
     return Scaffold(
       appBar: AppBar(
