@@ -191,6 +191,34 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         .eq('version_id', _versionId)
         .order('numero');
 
+    // Al publicarse una versión con secciones nuevas, quien ya terminó la
+    // anterior responde solo las preguntas nuevas. Una evaluación en curso
+    // conserva su versión y siempre carga el cuestionario completo de esa
+    // versión.
+    Set<String> codigosYaRespondidos = <String>{};
+    if (pendiente == null && membresiaId != null) {
+      final anterior = await _supabase
+          .from('cuestionario_evaluaciones')
+          .select('version_id')
+          .eq('organizacion_miembro_id', membresiaId)
+          .eq('estado', 'completada')
+          .neq('version_id', _versionId)
+          .order('completada_en', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      final versionAnteriorId = anterior?['version_id']?.toString();
+      if (versionAnteriorId != null) {
+        final codigos = await _supabase
+            .from('cuestionario_preguntas')
+            .select('codigo')
+            .eq('version_id', versionAnteriorId);
+        codigosYaRespondidos = (codigos as List)
+            .map((fila) => (fila as Map)['codigo']?.toString() ?? '')
+            .where((codigo) => codigo.isNotEmpty)
+            .toSet();
+      }
+    }
+
     final preguntas = List<Map<String, dynamic>>.from(
       (preguntasRaw as List).map((item) {
         final pregunta = Map<String, dynamic>.from(item as Map);
@@ -205,6 +233,9 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
         );
         pregunta['opciones'] = opciones;
         return pregunta;
+      }).where((pregunta) {
+        final codigo = pregunta['codigo']?.toString();
+        return codigo == null || !codigosYaRespondidos.contains(codigo);
       }),
     );
     for (final pregunta in preguntas) {

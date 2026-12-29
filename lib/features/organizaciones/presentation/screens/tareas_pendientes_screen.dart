@@ -19,6 +19,7 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
   List<Map<String, dynamic>> _actas = [];
   List<Map<String, dynamic>> _tareas = [];
   List<Map<String, dynamic>> _directiva = [];
+  Map<String, List<Map<String, dynamic>>> _seguimientosPorTarea = {};
   String _filtro = 'pendientes';
 
   @override
@@ -82,11 +83,27 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
             )
             as List,
       );
+      final filasSeguimiento = List<Map<String, dynamic>>.from(
+        await _db.rpc(
+              'coral_secretaria_lista_seguimientos',
+              params: {'p_organizacion_id': widget.organizacionId},
+            )
+            as List,
+      );
+      final seguimientosPorTarea = <String, List<Map<String, dynamic>>>{};
+      for (final seguimiento in filasSeguimiento) {
+        final tareaId = seguimiento['tarea_id']?.toString();
+        if (tareaId == null) continue;
+        seguimientosPorTarea
+            .putIfAbsent(tareaId, () => <Map<String, dynamic>>[])
+            .add(seguimiento);
+      }
       if (!mounted) return;
       setState(() {
         _actas = actas;
         _tareas = tareas;
         _directiva = directiva;
+        _seguimientosPorTarea = seguimientosPorTarea;
         _puedeEditar = puedeEditar || esPrimerLider;
         _cargando = false;
       });
@@ -342,6 +359,100 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
     }
   }
 
+  Future<void> _reportarSeguimiento(
+    Map<String, dynamic> tarea,
+    Map<String, dynamic> seguimiento,
+  ) async {
+    if (seguimiento['puede_actualizar'] != true || _guardando) return;
+    var estado = seguimiento['estado'] == 'completado'
+        ? 'completado'
+        : 'en_progreso';
+    final comentario = TextEditingController(
+      text: seguimiento['comentario']?.toString() ?? '',
+    );
+    final resultado = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('Reportar avance'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tarea['descripcion']?.toString() ?? 'Tarea'),
+                const SizedBox(height: 16),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 'en_progreso',
+                      label: Text('En progreso'),
+                      icon: Icon(Icons.pending_actions_outlined),
+                    ),
+                    ButtonSegment(
+                      value: 'completado',
+                      label: Text('Mi parte lista'),
+                      icon: Icon(Icons.check_circle_outline),
+                    ),
+                  ],
+                  selected: {estado},
+                  onSelectionChanged: (seleccion) =>
+                      refresh(() => estado = seleccion.first),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: comentario,
+                  maxLength: 2000,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Detalle del avance',
+                    hintText: 'Escribe qué se avanzó o qué falta.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, {
+                'estado': estado,
+                'comentario': comentario.text.trim(),
+              }),
+              child: const Text('Guardar avance'),
+            ),
+          ],
+        ),
+      ),
+    );
+    comentario.dispose();
+    if (!mounted || resultado == null) return;
+
+    setState(() => _guardando = true);
+    try {
+      await _db.rpc(
+        'coral_registrar_seguimiento_tarea',
+        params: {
+          'p_tarea_id': tarea['id'].toString(),
+          'p_estado': resultado['estado'],
+          'p_comentario': resultado['comentario'],
+        },
+      );
+      await _cargar();
+      _mensaje('Tu avance quedó registrado.');
+    } catch (e) {
+      _mensaje('No se pudo guardar el avance: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
   Future<void> _editarResponsables(Map<String, dynamic> tarea) async {
     if (!_puedeEditar) return;
     final disponibles = _directiva
@@ -525,6 +636,9 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
               final completada = tarea['estado'] == 'completado';
               final limite = DateTime.tryParse(tarea['fecha_limite']?.toString() ?? '');
               final vencida = !completada && limite != null && limite.isBefore(DateTime.now());
+              final seguimientos =
+                  _seguimientosPorTarea[tarea['id'].toString()] ??
+                      const <Map<String, dynamic>>[];
               return Card(
                 child: ListTile(
                   leading: _puedeEditar
@@ -533,12 +647,70 @@ class _TareasPendientesScreenState extends State<TareasPendientesScreen> {
                   title: Text(tarea['descripcion'].toString()),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      'Responsables:\n${tarea['responsable']}\n'
-                      'Acta: ${acta?['titulo'] ?? tarea['acta_titulo'] ?? 'Acta archivada'} · '
-                      '${_fecha(acta?['fecha_reunion'] ?? tarea['acta_fecha'])}\n'
-                      'Fecha límite: ${_fecha(tarea['fecha_limite'])}'
-                      '${vencida ? ' · VENCIDA' : ''}',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Responsables:\n${tarea['responsable']}\n'
+                          'Acta: ${acta?['titulo'] ?? tarea['acta_titulo'] ?? 'Acta archivada'} · '
+                          '${_fecha(acta?['fecha_reunion'] ?? tarea['acta_fecha'])}\n'
+                          'Fecha límite: ${_fecha(tarea['fecha_limite'])}'
+                          '${vencida ? ' · VENCIDA' : ''}',
+                        ),
+                        if (seguimientos.isNotEmpty) ...[
+                          const Divider(height: 20),
+                          const Text(
+                            'Seguimiento por responsable',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 4),
+                          ...seguimientos.map((seguimiento) {
+                            final estadoSeguimiento =
+                                seguimiento['estado']?.toString() ?? 'pendiente';
+                            final etiquetaEstado = switch (estadoSeguimiento) {
+                              'completado' => 'Mi parte lista',
+                              'en_progreso' => 'En progreso',
+                              _ => 'Sin reporte',
+                            };
+                            final detalle =
+                                seguimiento['comentario']?.toString().trim() ?? '';
+                            final puedeReportar =
+                                seguimiento['puede_actualizar'] == true;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${seguimiento['persona_nombre']} · $etiquetaEstado',
+                                        ),
+                                      ),
+                                      if (puedeReportar)
+                                        TextButton(
+                                          onPressed: _guardando
+                                              ? null
+                                              : () => _reportarSeguimiento(
+                                                    tarea,
+                                                    seguimiento,
+                                                  ),
+                                          child: const Text('Reportar avance'),
+                                        ),
+                                    ],
+                                  ),
+                                  if (detalle.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 8),
+                                      child: Text('Nota: $detalle'),
+                                    ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
                     ),
                   ),
                   trailing: _puedeEditar

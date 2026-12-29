@@ -206,7 +206,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           _db
               .from('tesoreria_solicitudes_gasto')
               .select(
-                'id, actividad_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, created_at',
+                'id, actividad_id, refrigerio_solicitud_id, culto_familiar_evento_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, forma_pago_reportada, comprobante_pago_reportado_path, referencia_pago_reportada, pago_reportado_por, pago_reportado_en, created_at',
               )
               .eq('organizacion_id', widget.organizacionId)
               .order('created_at', ascending: false),
@@ -1008,8 +1008,10 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
   }
 
   Future<void> _registrarPagoSolicitud(Map<String, dynamic> solicitud) async {
-    var formaPago = 'efectivo';
+    var formaPago = solicitud['forma_pago_reportada']?.toString() ?? 'efectivo';
     XFile? comprobante;
+    final comprobanteReportado = solicitud['comprobante_pago_reportado_path']
+        ?.toString();
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -1043,7 +1045,9 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                 icon: const Icon(Icons.attach_file),
                 label: Text(
                   comprobante?.name ??
-                      (formaPago == 'qr'
+                      (formaPago == 'qr' && comprobanteReportado != null
+                          ? 'Cambiar comprobante reportado'
+                          : formaPago == 'qr'
                           ? 'Adjuntar comprobante QR (obligatorio)'
                           : 'Adjuntar recibo de efectivo (opcional)'),
                 ),
@@ -1064,12 +1068,17 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       ),
     );
     if (confirmar != true) return;
-    if (formaPago == 'qr' && comprobante == null) {
+    if (formaPago == 'qr' &&
+        comprobante == null &&
+        comprobanteReportado == null) {
       _mensaje('Adjunta el comprobante QR para registrar el pago.');
       return;
     }
     setState(() => _guardando = true);
-    String? path;
+    String? path = formaPago == 'qr' && comprobante == null
+        ? comprobanteReportado
+        : null;
+    var subioComprobanteNuevo = false;
     try {
       final archivoComprobante = comprobante;
       if (archivoComprobante != null) {
@@ -1093,6 +1102,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
               await archivoComprobante.readAsBytes(),
               fileOptions: FileOptions(contentType: contentType),
             );
+        subioComprobanteNuevo = true;
       }
       await _db.rpc(
         'coral_tesoreria_registrar_pago_solicitud',
@@ -1100,12 +1110,13 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           'p_solicitud_id': solicitud['id'],
           'p_forma_pago': formaPago,
           'p_comprobante_path': path,
+          'p_referencia': solicitud['referencia_pago_reportada'],
         },
       );
       await _cargar();
       _mensaje('Pago registrado en el libro de caja.');
     } catch (e) {
-      if (path != null) {
+      if (path != null && subioComprobanteNuevo) {
         try {
           await _db.storage.from('tesoreria_comprobantes').remove([path]);
         } catch (_) {}
@@ -1113,6 +1124,37 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       _mensaje('No se pudo registrar el pago: $e');
     } finally {
       if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  Future<void> _verComprobantePagoSolicitud(
+    Map<String, dynamic> solicitud,
+  ) async {
+    final path = solicitud['comprobante_pago_reportado_path']?.toString();
+    if (path == null || path.isEmpty) return;
+    try {
+      final url = await _db.storage
+          .from('tesoreria_comprobantes')
+          .createSignedUrl(path, 3600);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Comprobante enviado por Refrigerio'),
+          content: SizedBox(
+            width: 480,
+            child: Image.network(url, fit: BoxFit.contain),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cerrar'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      _mensaje('No se pudo abrir el comprobante: $e');
     }
   }
 
@@ -1891,7 +1933,9 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
     }
     if (!mounted) return;
     if (actas.isEmpty) {
-      _mensaje('Secretaría debe crear el acta mensual en borrador antes de recibir este informe.');
+      _mensaje(
+        'Secretaría debe crear el acta mensual en borrador antes de recibir este informe.',
+      );
       return;
     }
     String? actaId;
@@ -1909,16 +1953,27 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                 initialValue: seleccion,
                 decoration: const InputDecoration(labelText: 'Reunión mensual'),
                 items: actas
-                    .map((acta) => DropdownMenuItem<String>(
-                          value: acta['id'].toString(),
-                          child: Text('${acta['titulo']} · ${_fecha(acta['fecha_reunion'])}'),
-                        ))
+                    .map(
+                      (acta) => DropdownMenuItem<String>(
+                        value: acta['id'].toString(),
+                        child: Text(
+                          '${acta['titulo']} · ${_fecha(acta['fecha_reunion'])}',
+                        ),
+                      ),
+                    )
                     .toList(),
-                onChanged: (value) => refresh(() => seleccion = value ?? seleccion),
+                onChanged: (value) =>
+                    refresh(() => seleccion = value ?? seleccion),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
-                FilledButton(onPressed: () => Navigator.pop(dialogContext, seleccion), child: const Text('Continuar')),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, seleccion),
+                  child: const Text('Continuar'),
+                ),
               ],
             ),
           );
@@ -1943,14 +1998,22 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       return;
     }
 
-    final inicio = DateTime(periodo.start.year, periodo.start.month, periodo.start.day);
+    final inicio = DateTime(
+      periodo.start.year,
+      periodo.start.month,
+      periodo.start.day,
+    );
     final fin = DateTime(periodo.end.year, periodo.end.month, periodo.end.day);
     final movimientos = _movimientos.where((m) {
       final fecha = DateTime.tryParse(m['fecha']?.toString() ?? '');
       return fecha != null && !fecha.isBefore(inicio) && !fecha.isAfter(fin);
     }).toList();
     double sumar(String tipo, String forma) => movimientos
-        .where((m) => m['tipo'] == tipo && (m['forma_pago']?.toString() ?? 'efectivo') == forma)
+        .where(
+          (m) =>
+              m['tipo'] == tipo &&
+              (m['forma_pago']?.toString() ?? 'efectivo') == forma,
+        )
         .fold<double>(0, (suma, m) => suma + _monto(m));
     final anterior = inicio.subtract(const Duration(days: 1));
     final anteriorEfectivo = _saldoSistemaHasta(anterior, 'efectivo');
@@ -1961,9 +2024,15 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
     final gastosQr = sumar('gasto', 'qr');
     final cierreEfectivo = anteriorEfectivo + ingresosEfectivo - gastosEfectivo;
     final cierreQr = anteriorQr + ingresosQr - gastosQr;
-    final fechaRango = '${_fecha(inicio.toIso8601String())} al ${_fecha(fin.toIso8601String())}';
-    final detalle = movimientos.take(100).map((m) =>
-        '- ${_fecha(m['fecha'])} · ${m['tipo'] == 'ingreso' ? 'Ingreso' : 'Egreso'} · ${m['categoria']} · ${_dinero(_monto(m))} · ${m['forma_pago'] == 'qr' ? 'QR' : 'Efectivo'}${(m['descripcion']?.toString().trim().isNotEmpty ?? false) ? ' · ${m['descripcion']}' : ''}').join('\n');
+    final fechaRango =
+        '${_fecha(inicio.toIso8601String())} al ${_fecha(fin.toIso8601String())}';
+    final detalle = movimientos
+        .take(100)
+        .map(
+          (m) =>
+              '- ${_fecha(m['fecha'])} · ${m['tipo'] == 'ingreso' ? 'Ingreso' : 'Egreso'} · ${m['categoria']} · ${_dinero(_monto(m))} · ${m['forma_pago'] == 'qr' ? 'QR' : 'Efectivo'}${(m['descripcion']?.toString().trim().isNotEmpty ?? false) ? ' · ${m['descripcion']}' : ''}',
+        )
+        .join('\n');
     var contenido = [
       'INFORME ECONÓMICO MENSUAL — $_cargoNombre',
       'Período informado: $fechaRango',
@@ -1975,16 +2044,21 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       if (detalle.isNotEmpty) 'Detalle:\n$detalle',
     ].join('\n\n');
     if (contenido.length > 11800) {
-      contenido = '${contenido.substring(0, 11800)}\n\n[Detalle recortado por límite de tamaño]';
+      contenido =
+          '${contenido.substring(0, 11800)}\n\n[Detalle recortado por límite de tamaño]';
     }
 
     setState(() => _guardando = true);
     try {
       final uid = _db.auth.currentUser?.id;
-      if (uid == null) throw Exception('La sesión terminó. Inicia sesión nuevamente.');
-      var responsableNombre = _db.auth.currentUser?.userMetadata?['nombre_completo']?.toString() ??
+      if (uid == null) {
+        throw Exception('La sesión terminó. Inicia sesión nuevamente.');
+      }
+      var responsableNombre =
+          _db.auth.currentUser?.userMetadata?['nombre_completo']?.toString() ??
           _db.auth.currentUser?.userMetadata?['nombre']?.toString() ??
-          _db.auth.currentUser?.email ?? 'Tesorero';
+          _db.auth.currentUser?.email ??
+          'Tesorero';
       try {
         final perfil = await _db
             .from('perfiles_miembros')
@@ -2591,7 +2665,9 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                           label: const Text('Solicitar gasto'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: _guardando ? null : _enviarInformeSecretaria,
+                          onPressed: _guardando
+                              ? null
+                              : _enviarInformeSecretaria,
                           icon: const Icon(Icons.send_outlined),
                           label: const Text('Enviar informe a Secretaría'),
                         ),
@@ -2647,6 +2723,13 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                     final solicitado =
                         solicitud['solicitado_por']?.toString() ?? '';
                     final yoSolicite = solicitado == _db.auth.currentUser?.id;
+                    final formaReportada = solicitud['forma_pago_reportada']
+                        ?.toString();
+                    final pagoReportado =
+                        solicitud['pago_reportado_en'] != null;
+                    final detallePago = pagoReportado
+                        ? '\nRefrigerio reportó pago por ${formaReportada ?? '—'}${solicitud['referencia_pago_reportada'] == null ? '' : ' · Ref. ${solicitud['referencia_pago_reportada']}'}${aprobado ? ' · Verifica comprobante y registra en caja' : ''}'
+                        : '';
                     return Card(
                       child: ListTile(
                         leading: Icon(
@@ -2660,12 +2743,20 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                           '${solicitud['categoria']} · ${_dinero(_monto(solicitud))}',
                         ),
                         subtitle: Text(
-                          '${solicitud['descripcion']}\nBeneficiario: ${solicitud['beneficiario']} · Solicitado por: ${solicitud['solicitado_por_nombre']} · Estado: ${solicitud['estado']}${solicitud['nota_aprobacion'] == null ? '' : '\nNota: ${solicitud['nota_aprobacion']}'}',
+                          '${solicitud['descripcion']}\nBeneficiario: ${solicitud['beneficiario']} · Solicitado por: ${solicitud['solicitado_por_nombre']} · Estado: ${solicitud['estado']}${solicitud['nota_aprobacion'] == null ? '' : '\nNota: ${solicitud['nota_aprobacion']}'}$detallePago',
                         ),
                         isThreeLine: true,
                         trailing: Wrap(
                           spacing: 2,
                           children: [
+                            if (solicitud['comprobante_pago_reportado_path'] !=
+                                null)
+                              IconButton(
+                                tooltip: 'Ver comprobante de Refrigerio',
+                                onPressed: () =>
+                                    _verComprobantePagoSolicitud(solicitud),
+                                icon: const Icon(Icons.image_outlined),
+                              ),
                             if (pendiente && _puedeAprobarGastos && !yoSolicite)
                               IconButton(
                                 tooltip: 'Aprobar',

@@ -48,6 +48,9 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       '4',
     );
     if (texto == 'directora del coral') return '1 directora del coral';
+    if (texto == 'encargado de culto familiar') {
+      return 'encargado de cultos familiares';
+    }
     return texto;
   }
 
@@ -70,7 +73,7 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       final miembros = await _db.from('organizacion_miembros')
           .select('id, usuario_id').eq('organizacion_id', widget.organizacionId).eq('estado', 'activo');
       final apoyos = await _db.from('organizacion_cargo_apoyos')
-          .select('id, cargo_id, organizacion_miembro_id, permisos')
+          .select('id, cargo_id, organizacion_miembro_id, permisos, asignacion_origen')
           .eq('organizacion_id', widget.organizacionId);
       final areasAfinidad = await _db.from('cuestionario_areas_servicio')
           .select('codigo, nombre, descripcion').eq('organizacion_id', widget.organizacionId)
@@ -258,7 +261,9 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
         normalizado.contains('3er directora del coral') ||
         normalizado.contains('tercera directora del coral') ||
         normalizado.contains('tercer directora del coral')) {
-      return ['coro_integrantes'];
+      // La autorización de integrantes se resuelve por el cargo titular;
+      // este valor no está dentro de la lista permitida por la tabla.
+      return [];
     }
     if (normalizado.contains('4ta directora del coral') ||
         normalizado.contains('4to directora del coral') ||
@@ -297,16 +302,27 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       padding: const EdgeInsets.all(20),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Crear cargos automáticamente', style: Theme.of(context).textTheme.titleLarge),
-        ListTile(leading: const Icon(Icons.groups_2_outlined), title: const Text('Crear mi mesa directiva'), subtitle: const Text('Añade los cargos y cantidades que definiste.'), onTap: () { Navigator.pop(context); _crearPlantilla(); }),
+        ListTile(leading: const Icon(Icons.groups_2_outlined), title: const Text('Crear mi mesa directiva'), subtitle: const Text('Compara los cargos existentes y agrega solo los que faltan.'), onTap: () { Navigator.pop(context); _crearPlantilla(); }),
         ListTile(leading: const Icon(Icons.auto_awesome_outlined), title: const Text('Crear equipos desde afinidades'), subtitle: const Text('Crea un cargo para cada afinidad con miembros evaluados.'), onTap: () { Navigator.pop(context); _crearDesdeAfinidades(); }),
       ]),
     )));
   }
 
   Future<void> _crearPlantilla() async {
+    // A rapid second tap must not start another compare/insert pass while the
+    // first one is still running.
+    if (_guardando) return;
+    const tareasSegundoLider =
+        'Apoyar al primer líder en la coordinación general; dar seguimiento '
+        'al avance de las tareas que le reporten y reemplazarlo cuando no '
+        'esté disponible.';
+    const tareasTercerLider =
+        'Apoyar la coordinación de actividades y el seguimiento de los '
+        'miembros; trabajar en los cargos que tenga asignados y comunicar '
+        'sus avances al primer y segundo líder.';
     final plantilla = <Map<String, dynamic>>[
-      {'nombre':'Segundo líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la dirección general y coordinar a los demás responsables.'},
-      {'nombre':'Tercer líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar la coordinación y dar seguimiento a los equipos.'},
+      {'nombre':'Segundo líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':tareasSegundoLider},
+      {'nombre':'Tercer líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':tareasTercerLider},
       {'nombre':'1ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Dirigir y coordinar el trabajo general del coral; definir el plan de ensayos y presentaciones; coordinar el repertorio con líderes de músicos y alabanza; tomar las decisiones generales.'},
       {'nombre':'2da directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar y suplir a la primera directora; colaborar en ensayos, asistencia y seguimiento de ausencias, conservando las funciones actuales de dirección.'},
       {'nombre':'3ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Mantener al día la lista de integrantes, sus rangos de voz y músicos; apoyar la selección y el seguimiento de solistas en coordinación con la primera y segunda directora.'},
@@ -328,36 +344,74 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       {'nombre':'Encargado de redes sociales','afinidad_codigo':'ADM','equipo_apoyo_automatico':true,'tareas':'Coordinar publicaciones y comunicación digital.'},
       {'nombre':'Encargado de decoración y ambientación','afinidad_codigo':'DEC','equipo_apoyo_automatico':true,'tareas':'Planificar la decoración de las actividades, preparar el espacio y cuidar los materiales del área.'},
       {'nombre':'Encargado de multimedia y proyección','afinidad_codigo':'MUL','equipo_apoyo_automatico':true,'tareas':'Preparar y coordinar letras, presentaciones y proyección para cultos y actividades.'},
+      {'nombre':'Encargado de refrigerio','afinidad_codigo':'REF','equipo_apoyo_automatico':true,'tareas':'Organizar el menú y el equipo de refrigerio, calcular ingredientes, coordinar la preparación y el servicio, y enviar al tesorero la solicitud de compra de ingredientes.'},
+      {'nombre':'Encargado de cultos familiares','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Planificar y coordinar los cultos familiares, organizar responsables y dar seguimiento a sus actividades.'},
     ];
     try {
       setState(() => _guardando = true);
+      final usuarioId = _db.auth.currentUser?.id;
+      if (usuarioId == null) {
+        throw Exception('La sesión terminó. Inicia sesión nuevamente.');
+      }
+
+      // Read the organization’s current cargos first. Names are normalized so
+      // capitalization, accents, and common ordinal spellings do not create a
+      // second copy of a cargo that is already present.
       final existentes = await _db.from('organizacion_cargos_directiva')
-          .select('nombre')
+          .select('id, nombre, tareas')
           .eq('organizacion_id', widget.organizacionId);
-      final nombresExistentes = existentes
-          .map((e) => _claveNombreCargo(e['nombre']?.toString() ?? ''))
-          .where((nombre) => nombre.isNotEmpty)
-          .toSet();
+      final cargosExistentesPorNombre = <String, Map<String, dynamic>>{};
+      for (final existente in existentes) {
+        final clave = _claveNombreCargo(
+          existente['nombre']?.toString() ?? '',
+        );
+        if (clave.isNotEmpty) cargosExistentesPorNombre.putIfAbsent(clave, () => existente);
+      }
+      final nombresExistentes = cargosExistentesPorNombre.keys.toSet();
+      const tareasAnteriores = {
+        '2 lider': 'Apoyar la dirección general y coordinar a los demás responsables.',
+        '3 lider': 'Apoyar la coordinación y dar seguimiento a los equipos.',
+      };
+      const tareasActuales = {
+        '2 lider': tareasSegundoLider,
+        '3 lider': tareasTercerLider,
+      };
       var agregados = 0;
       var omitidos = 0;
+      var responsabilidadesActualizadas = 0;
       for (final cargo in plantilla) {
         final clave = _claveNombreCargo(cargo['nombre'].toString());
         if (!nombresExistentes.add(clave)) {
           omitidos++;
+          final existente = cargosExistentesPorNombre[clave];
+          final descripcionAnterior = tareasAnteriores[clave];
+          final descripcionActual = tareasActuales[clave];
+          if (existente != null &&
+              descripcionAnterior != null &&
+              descripcionActual != null &&
+              existente['tareas']?.toString().trim() == descripcionAnterior) {
+            await _db
+                .from('organizacion_cargos_directiva')
+                .update({'tareas': descripcionActual})
+                .eq('id', existente['id'].toString());
+            responsabilidadesActualizadas++;
+          }
           continue;
         }
         await _db.from('organizacion_cargos_directiva').insert({
           ...cargo,
           'organizacion_id': widget.organizacionId,
           'permisos': _permisosInicialesCargo(cargo['nombre'].toString()),
-          'creado_por': _db.auth.currentUser!.id,
+          'creado_por': usuarioId,
         });
         agregados++;
       }
       await _cargar();
       _mensaje(
         'Mesa directiva actualizada: $agregados cargos agregados y '
-        '$omitidos ya existentes omitidos. Asigna titulares para que '
+        '$omitidos ya existentes omitidos; '
+        '$responsabilidadesActualizadas responsabilidades actualizadas. '
+        'Asigna titulares para que '
         'puedan consultar tareas y usar el calendario compartido.',
       );
     } catch (e) { _mensaje('No se pudo crear la mesa: $e'); }
@@ -393,6 +447,104 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
     return _afinidades[codigo] ?? codigo;
   }
 
+  bool _esCargoCultosFamiliares(Map<String, dynamic> cargo) =>
+      _claveNombreCargo(cargo['nombre']?.toString() ?? '') ==
+      'encargado de cultos familiares';
+
+  Future<void> _agregarColaboradorCultos(
+    Map<String, dynamic> cargo,
+  ) async {
+    if (!_puedeEditar || _guardando) return;
+    final cargoId = cargo['id'].toString();
+    final actuales = _apoyosPorCargo[cargoId] ?? const <Map<String, dynamic>>[];
+    if (actuales.length >= 3) {
+      _mensaje('Cultos familiares permite exactamente tres colaboradores manuales.');
+      return;
+    }
+    final asignadoId = cargo['asignado_miembro_id']?.toString();
+    final idsActuales = actuales.map((a) => a['organizacion_miembro_id'].toString()).toSet();
+    final candidatos = _miembros.where((m) =>
+      m['id'].toString() != asignadoId && !idsActuales.contains(m['id'].toString())
+    ).toList();
+    if (candidatos.isEmpty) {
+      _mensaje('No hay más miembros activos disponibles para asignar.');
+      return;
+    }
+    final busqueda = TextEditingController();
+    final elegido = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(builder: (context, refrescar) {
+        final filtro = busqueda.text.trim().toLowerCase();
+        final filtrados = candidatos.where((m) =>
+          m['nombre'].toString().toLowerCase().contains(filtro)
+        ).toList();
+        return AlertDialog(
+          title: Text('Colaborador ${actuales.length + 1} de 3'),
+          content: SizedBox(
+            width: 420,
+            height: 400,
+            child: Column(children: [
+              TextField(
+                controller: busqueda,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Buscar miembro activo', prefixIcon: Icon(Icons.search)),
+                onChanged: (_) => refrescar(() {}),
+              ),
+              Expanded(child: ListView.builder(
+                itemCount: filtrados.length,
+                itemBuilder: (context, index) => ListTile(
+                  title: Text(filtrados[index]['nombre'].toString()),
+                  onTap: () => Navigator.pop(dialogContext, filtrados[index]),
+                ),
+              )),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar'))],
+        );
+      }),
+    );
+    busqueda.dispose();
+    if (elegido == null || !mounted) return;
+    try {
+      setState(() => _guardando = true);
+      await _db.from('organizacion_cargo_apoyos').insert({
+        'organizacion_id': widget.organizacionId,
+        'cargo_id': cargoId,
+        'organizacion_miembro_id': elegido['id'],
+        'permisos': <String>[],
+        'creado_por': _db.auth.currentUser!.id,
+        'asignacion_origen': 'manual',
+      });
+      await _cargar();
+      _mensaje('Colaborador añadido a Cultos familiares.');
+    } catch (e) {
+      _mensaje('No se pudo añadir el colaborador: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  Future<void> _quitarColaboradorCultos(
+    Map<String, dynamic> cargo,
+    Map<String, dynamic> apoyo,
+  ) async {
+    if (!_puedeEditar || _guardando) return;
+    try {
+      setState(() => _guardando = true);
+      await _db.from('organizacion_cargo_apoyos')
+          .delete()
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('cargo_id', cargo['id'].toString())
+          .eq('organizacion_miembro_id', apoyo['organizacion_miembro_id'].toString());
+      await _cargar();
+      _mensaje('Colaborador retirado de Cultos familiares.');
+    } catch (e) {
+      _mensaje('No se pudo retirar el colaborador: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Directiva y equipos'), actions: [
@@ -419,8 +571,27 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
                 const SizedBox(height: 8),
                 Align(alignment: Alignment.centerLeft, child: Text('Ayudantes: ${apoyos.isEmpty ? 'Ninguno asignado' : apoyos.map((a) => a['nombre']).join(', ')}')),
                 if (apoyos.isNotEmpty) ...apoyos.map((a) {
-                  return Align(alignment: Alignment.centerLeft, child: Text('  • ${a['nombre']}'));
+                  return Row(children: [
+                    Expanded(child: Text('  • ${a['nombre']}')),
+                    if (_puedeEditar && _esCargoCultosFamiliares(cargo))
+                      IconButton(
+                        tooltip: 'Quitar colaborador',
+                        onPressed: _guardando ? null : () => _quitarColaboradorCultos(cargo, a),
+                        icon: const Icon(Icons.remove_circle_outline),
+                      ),
+                  ]);
                 }),
+                if (_puedeEditar && _esCargoCultosFamiliares(cargo))
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _guardando || apoyos.length >= 3
+                          ? null
+                          : () => _agregarColaboradorCultos(cargo),
+                      icon: const Icon(Icons.person_add_alt_1_outlined),
+                      label: Text('Añadir colaborador manual (${apoyos.length}/3)'),
+                    ),
+                  ),
                 if (_puedeEditar) OverflowBar(alignment: MainAxisAlignment.end, children: [TextButton.icon(onPressed: _guardando ? null : () => _editar(cargo), icon: const Icon(Icons.edit_outlined), label: const Text('Editar cargo')), TextButton.icon(onPressed: _guardando ? null : () => _borrar(cargo), icon: const Icon(Icons.delete_outline), label: const Text('Eliminar'))]),
               ],
             ));

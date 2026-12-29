@@ -20,9 +20,13 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
   final _db = Supabase.instance.client;
   bool _cargando = true;
   bool _guardandoInforme = false;
+  bool _guardandoEquipoRefrigerio = false;
   bool _esTitular = false;
+  bool _esEncargadaRefrigerio = false;
+  bool _puedeAdministrarEquipoRefrigerio = false;
   String? _error;
   Map<String, dynamic>? _cargo;
+  List<Map<String, dynamic>> _equipoRefrigerio = [];
   List<Map<String, dynamic>> _actasPendientes = [];
   List<Map<String, dynamic>> _informesEnviados = [];
 
@@ -61,14 +65,28 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       if (cargo == null) throw Exception('No se encontró esta cartera.');
       final miembroId = membresia['id'].toString();
       final esTitular = cargo['asignado_miembro_id']?.toString() == miembroId;
-      if (!esTitular) {
+      final esEncargadaRefrigerio = _normalizar(cargo['nombre']?.toString()) ==
+          'encargado de refrigerio';
+      var esApoyoRefrigerio = false;
+      if (!esTitular && esEncargadaRefrigerio) {
+        final apoyo = await _db.from('organizacion_cargo_apoyos')
+            .select('id')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('cargo_id', widget.cargoId)
+            .eq('organizacion_miembro_id', miembroId)
+            .maybeSingle();
+        esApoyoRefrigerio = apoyo != null;
+      }
+      if (!esTitular && !esApoyoRefrigerio) {
         throw Exception(
           'Esta área solo está disponible para la persona titular asignada.',
         );
       }
       var actasPendientes = <Map<String, dynamic>>[];
       var informesEnviados = <Map<String, dynamic>>[];
-      if (esTitular) {
+      var equipoRefrigerio = <Map<String, dynamic>>[];
+      if (esTitular || esApoyoRefrigerio) {
+        if (esTitular) {
         final informes = await Future.wait<dynamic>(<Future<dynamic>>[
           _db
               .from('organizacion_actas')
@@ -89,11 +107,22 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
         informesEnviados = List<Map<String, dynamic>>.from(
           informes[1] as List,
         );
+        }
+        if (esEncargadaRefrigerio) {
+          final equipo = await _db.rpc(
+            'coral_refrigerio_lista_equipo',
+            params: {'p_organizacion_id': widget.organizacionId},
+          );
+          equipoRefrigerio = List<Map<String, dynamic>>.from(equipo as List);
+        }
       }
       if (!mounted) return;
       setState(() {
         _cargo = Map<String, dynamic>.from(cargo);
         _esTitular = esTitular;
+        _esEncargadaRefrigerio = esEncargadaRefrigerio;
+        _puedeAdministrarEquipoRefrigerio = esTitular && esEncargadaRefrigerio;
+        _equipoRefrigerio = equipoRefrigerio;
         _actasPendientes = actasPendientes;
         _informesEnviados = informesEnviados;
         _cargando = false;
@@ -111,6 +140,128 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
     final fecha = DateTime.tryParse(value?.toString() ?? '');
     if (fecha == null) return 'Sin fecha';
     return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year}';
+  }
+
+  String _normalizar(String? texto) => (texto ?? '')
+      .toLowerCase()
+      .replaceAll('á', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ú', 'u')
+      .trim();
+
+  Future<void> _agregarColaboradorRefrigerio() async {
+    if (!_esEncargadaRefrigerio || _guardandoEquipoRefrigerio) return;
+    try {
+      final resultado = await _db.rpc(
+        'coral_refrigerio_lista_candidatos',
+        params: {'p_organizacion_id': widget.organizacionId},
+      );
+      final candidatos = List<Map<String, dynamic>>.from(resultado as List);
+      final yaEnEquipo = _equipoRefrigerio
+          .map((fila) => fila['miembro_id'].toString())
+          .toSet();
+      final busqueda = TextEditingController();
+      if (!mounted) {
+        busqueda.dispose();
+        return;
+      }
+      final elegido = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, refrescar) {
+            final texto = busqueda.text.trim().toLowerCase();
+            final filtrados = candidatos.where((fila) {
+              final nombre = fila['persona_nombre']?.toString().toLowerCase() ?? '';
+              return !yaEnEquipo.contains(fila['miembro_id'].toString()) &&
+                  (texto.isEmpty || nombre.contains(texto));
+            }).toList();
+            return AlertDialog(
+              title: const Text('Añadir colaborador manual'),
+              content: SizedBox(
+                width: 420,
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: busqueda,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Buscar miembro activo',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (_) => refrescar(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: filtrados.isEmpty
+                          ? const Center(child: Text('No hay miembros disponibles.'))
+                          : ListView.builder(
+                              itemCount: filtrados.length,
+                              itemBuilder: (context, index) {
+                                final fila = filtrados[index];
+                                return ListTile(
+                                  title: Text(fila['persona_nombre']?.toString() ?? 'Miembro'),
+                                  onTap: () => Navigator.pop(dialogContext, fila),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      busqueda.dispose();
+      if (elegido == null || !mounted) return;
+      setState(() => _guardandoEquipoRefrigerio = true);
+      await _db.rpc(
+        'coral_refrigerio_agregar_colaborador',
+        params: {
+          'p_organizacion_id': widget.organizacionId,
+          'p_miembro_id': elegido['miembro_id'],
+        },
+      );
+      await _cargar();
+      _mensaje('Colaborador añadido al equipo de Refrigerio.');
+    } catch (e) {
+      _mensaje('No se pudo añadir al colaborador: $e');
+    } finally {
+      if (mounted) setState(() => _guardandoEquipoRefrigerio = false);
+    }
+  }
+
+  Future<void> _quitarColaboradorRefrigerio(Map<String, dynamic> colaborador) async {
+    if (!_esEncargadaRefrigerio ||
+        colaborador['asignacion_origen']?.toString() != 'manual' ||
+        _guardandoEquipoRefrigerio) {
+      return;
+    }
+    setState(() => _guardandoEquipoRefrigerio = true);
+    try {
+      await _db.rpc(
+        'coral_refrigerio_quitar_colaborador',
+        params: {
+          'p_organizacion_id': widget.organizacionId,
+          'p_miembro_id': colaborador['miembro_id'],
+        },
+      );
+      await _cargar();
+      _mensaje('Colaborador manual retirado del equipo.');
+    } catch (e) {
+      _mensaje('No se pudo retirar al colaborador: $e');
+    } finally {
+      if (mounted) setState(() => _guardandoEquipoRefrigerio = false);
+    }
   }
 
   Future<void> _enviarInforme(Map<String, dynamic> acta) async {
@@ -326,6 +477,91 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
               ),
             ),
           ),
+          if (_esEncargadaRefrigerio) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Equipo de Refrigerio', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    const Text('Las personas sugeridas por afinidad se agregan automáticamente y permanecen en el equipo. Puedes sumar colaboradores manualmente.'),
+                    const SizedBox(height: 8),
+                    if (_equipoRefrigerio.isEmpty)
+                      const Text('Aún no hay colaboradores asignados.'),
+                    ..._equipoRefrigerio.map((colaborador) {
+                      final esAfinidad = colaborador['asignacion_origen']?.toString() == 'afinidad';
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(esAfinidad ? Icons.auto_awesome_outlined : Icons.person_outline),
+                        title: Text(colaborador['persona_nombre']?.toString() ?? 'Miembro activo'),
+                        subtitle: Text(esAfinidad ? 'Asignado por afinidad' : 'Añadido manualmente'),
+                        trailing: esAfinidad || !_puedeAdministrarEquipoRefrigerio
+                            ? null
+                            : IconButton(
+                                tooltip: 'Quitar colaborador manual',
+                                onPressed: _guardandoEquipoRefrigerio
+                                    ? null
+                                    : () => _quitarColaboradorRefrigerio(colaborador),
+                                icon: const Icon(Icons.person_remove_outlined),
+                              ),
+                      );
+                    }),
+                    const SizedBox(height: 8),
+                    if (_puedeAdministrarEquipoRefrigerio) SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _guardandoEquipoRefrigerio ? null : _agregarColaboradorRefrigerio,
+                        icon: _guardandoEquipoRefrigerio
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.person_add_alt_1_outlined),
+                        label: const Text('Añadir colaborador manual'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.inbox_outlined),
+                title: const Text('Solicitudes de Refrigerio'),
+                subtitle: const Text('Revisar actividades que piden servicio de refrigerio.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/refrigerio-solicitudes',
+                ),
+              ),
+            ),
+          ],
+          if (_esTitular && !_esEncargadaRefrigerio)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.restaurant_outlined),
+                title: const Text('Solicitar servicio de Refrigerio'),
+                subtitle: const Text('Pedir apoyo para una actividad de esta área.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/refrigerio-solicitudes?cargo=${widget.cargoId}',
+                ),
+              ),
+            ),
+          if (_esTitular)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.local_shipping_outlined),
+                title: const Text('Solicitar apoyo de Logística'),
+                subtitle: const Text(
+                  'Pedir transporte, materiales o iluminación para una actividad de esta cartera.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/calendario?cargo=${widget.cargoId}',
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
           if (esLiderMusicos)
             Card(

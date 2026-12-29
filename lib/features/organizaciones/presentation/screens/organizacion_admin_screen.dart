@@ -90,14 +90,36 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
 
       final cargosDirectiva = List<Map<String, dynamic>>.from(carga[0] as List);
       final cargosPropios = cargosDirectiva
-          .where((cargo) => cargo['asignado_miembro_id']?.toString() == miembroId)
+          .where(
+            (cargo) => cargo['asignado_miembro_id']?.toString() == miembroId,
+          )
           .map((cargo) => {...cargo, 'es_titular': true})
           .toList();
-      // Solo la persona titular asignada ve y usa el módulo del cargo.
-      final carterasUsuario = cargosPropios;
+      final apoyosPropios = await supabase
+          .from('organizacion_cargo_apoyos')
+          .select('cargo_id')
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('organizacion_miembro_id', miembroId);
+      final idsApoyoRefrigerio = apoyosPropios
+          .map((apoyo) => apoyo['cargo_id'].toString())
+          .toSet();
+      final cargosApoyoRefrigerio = cargosDirectiva
+          .where(
+            (cargo) =>
+                cargo['asignado_miembro_id']?.toString() != miembroId &&
+                idsApoyoRefrigerio.contains(cargo['id'].toString()) &&
+                _normalizarCargo(cargo['nombre']?.toString()) ==
+                    'encargado de refrigerio',
+          )
+          .map((cargo) => {...cargo, 'es_titular': false, 'es_apoyo': true})
+          .toList();
+      // Los apoyos solo abren Refrigerio porque esa cartera tiene un equipo
+      // operativo; los demás módulos siguen reservados al titular.
+      final carterasUsuario = [...cargosPropios, ...cargosApoyoRefrigerio];
       final carterasPorArea = <String, Map<String, dynamic>>{};
       for (final cargo in carterasUsuario) {
-        final codigo = _codigoAfinidadCargo(cargo) ??
+        final codigo =
+            _codigoAfinidadCargo(cargo) ??
             _codigoAreaServicioDeCargo(cargo['nombre']?.toString());
         if (codigo != null) carterasPorArea.putIfAbsent(codigo, () => cargo);
       }
@@ -118,11 +140,9 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
           }
         }
       }
-      final puedeVerSecretaria = carterasUsuario.any((cargo) {
-        final nombre = cargo['nombre']?.toString().toLowerCase() ?? '';
-        return nombre.startsWith('secretaria') ||
-            nombre.startsWith('secretario');
-      });
+      final puedeVerSecretaria = carterasUsuario.any(
+        (cargo) => _esCargoSecretaria(cargo['nombre']?.toString()),
+      );
       if (!mounted) return;
 
       setState(() {
@@ -197,9 +217,31 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
     context.push('/organizacion/${widget.organizacionId}/secretaria');
   }
 
+  void _abrirCultosFamiliares() {
+    context.push('/organizacion/${widget.organizacionId}/cultos-familiares');
+  }
+
+  bool _esCargoSecretaria(String? nombre) {
+    final texto = (nombre ?? '')
+        .toLowerCase()
+        .trim()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u');
+    return texto.startsWith('secretaria') || texto.startsWith('secretario');
+  }
+
   void _abrirAreaServicio(String codigo) {
     final cartera = carterasPorAreaServicio[codigo];
     if (cartera != null) {
+      if (codigo == 'LOG') {
+        context.push(
+          '/organizacion/${widget.organizacionId}/logistica/${cartera['id']}',
+        );
+        return;
+      }
       context.push(
         '/organizacion/${widget.organizacionId}/cartera/${cartera['id']}',
       );
@@ -238,6 +280,15 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
     return null;
   }
 
+  String _normalizarCargo(String? nombre) => (nombre ?? '')
+      .toLowerCase()
+      .trim()
+      .replaceAll('á', 'a')
+      .replaceAll('é', 'e')
+      .replaceAll('í', 'i')
+      .replaceAll('ó', 'o')
+      .replaceAll('ú', 'u');
+
   String? _codigoAfinidadCargo(Map<String, dynamic> cargo) {
     final valor = cargo['afinidad_codigo']?.toString().trim();
     return valor == null || valor.isEmpty ? null : valor.toUpperCase();
@@ -260,6 +311,10 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
         texto.contains('2do directora del coral') ||
         texto.contains('segunda directora del coral') ||
         texto.contains('segundo directora del coral') ||
+        texto.contains('3ra directora del coral') ||
+        texto.contains('3er directora del coral') ||
+        texto.contains('tercera directora del coral') ||
+        texto.contains('tercer directora del coral') ||
         texto.contains('lider de musicos') ||
         texto.contains('lider de alabanza');
   }
@@ -292,6 +347,9 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
       return nombreCartera.startsWith('tesorero') ||
           nombreCartera.startsWith('tesorera');
     });
+    final tieneCarteraSecretaria = misCarteras.any(
+      (cartera) => _esCargoSecretaria(cartera['nombre']?.toString()),
+    );
     final carterasVisibles = misCarteras.where((cartera) {
       final nombreCartera = cartera['nombre']?.toString().toLowerCase() ?? '';
       return !nombreCartera.startsWith('tesorero') &&
@@ -356,6 +414,18 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.home_work_outlined),
+                title: const Text('Cultos familiares'),
+                subtitle: const Text(
+                  'Solicita un culto familiar o consulta los que están programados.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _abrirCultosFamiliares,
+              ),
+            ),
             if (puedeVerResumenTesoreria || puedeAdministrarDirectiva)
               Card(
                 child: ListTile(
@@ -375,11 +445,15 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
 
             if (carterasVisibles.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text('Mis áreas de trabajo', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                'Mis áreas de trabajo',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 4),
               ...carterasVisibles.map((cartera) {
                 final nombreCartera = cartera['nombre'].toString();
-                final esTesoreria = cartera['es_titular'] == true &&
+                final esTesoreria =
+                    cartera['es_titular'] == true &&
                     nombreCartera.toLowerCase().startsWith('tesorer');
                 return Card(
                   child: ListTile(
@@ -389,13 +463,15 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                       cartera['tareas']?.toString().trim().isNotEmpty == true
                           ? cartera['tareas'].toString()
                           : cartera['es_titular'] == true
-                              ? 'Tu cargo en la mesa directiva.'
-                              : 'Formas parte del equipo de este cargo.',
+                          ? 'Tu cargo en la mesa directiva.'
+                          : 'Formas parte del equipo de este cargo.',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
                       if (esTesoreria) {
                         _abrirTesoreria();
+                      } else if (_esCargoSecretaria(nombreCartera)) {
+                        _abrirSecretaria();
                       } else if (_esCargoDeMusicaOAlabanza(nombreCartera)) {
                         _abrirCoro();
                       } else if (_codigoAreaServicioDeCargo(nombreCartera) !=
@@ -488,7 +564,7 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 ),
               ),
 
-            if (puedeVerSecretaria)
+            if (puedeVerSecretaria && !tieneCarteraSecretaria)
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.description_outlined),

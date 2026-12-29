@@ -338,8 +338,8 @@ class _CuestionarioAdminScreenState extends State<CuestionarioAdminScreen> {
   }
 
   void _agregarPregunta() {
-    if (_preguntas.length >= 100) {
-      _mensaje('El cuestionario puede tener hasta 100 preguntas.');
+    if (_preguntas.length >= 200) {
+      _mensaje('El cuestionario puede tener hasta 200 preguntas.');
       return;
     }
     setState(() {
