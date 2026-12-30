@@ -206,7 +206,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           _db
               .from('tesoreria_solicitudes_gasto')
               .select(
-                'id, actividad_id, refrigerio_solicitud_id, culto_familiar_evento_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, forma_pago_reportada, comprobante_pago_reportado_path, referencia_pago_reportada, pago_reportado_por, pago_reportado_en, created_at',
+                'id, actividad_id, refrigerio_solicitud_id, culto_familiar_evento_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, forma_pago_reportada, comprobante_pago_reportado_path, referencia_pago_reportada, pago_reportado_por, pago_reportado_en, cargo_solicitante_id, cargo_solicitante_nombre, es_anticipo, actividad_nombre, forma_entrega, comprobante_entrega_path, referencia_entrega, created_at',
               )
               .eq('organizacion_id', widget.organizacionId)
               .order('created_at', ascending: false),
@@ -331,7 +331,61 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
             'solicitado_por_nombre': nombresRegistradores[id] ?? 'Miembro',
           };
         }).toList();
+        final idsAnticipos = solicitudesGasto
+            .where((s) => s['es_anticipo'] == true)
+            .map((s) => s['id'].toString())
+            .toList();
+        if (idsAnticipos.isNotEmpty) {
+          final rendiciones = await Future.wait<dynamic>(<Future<dynamic>>[
+            _db
+                .from('tesoreria_anticipo_gastos')
+                .select('id, solicitud_gasto_id, fecha, descripcion, monto, forma_pago, comprobante_path')
+                .inFilter('solicitud_gasto_id', idsAnticipos)
+                .order('fecha'),
+            _db
+                .from('tesoreria_anticipo_devoluciones')
+                .select('id, solicitud_gasto_id, monto, forma_pago, comprobante_path, estado, reportado_en, movimiento_id')
+                .inFilter('solicitud_gasto_id', idsAnticipos)
+                .order('reportado_en'),
+          ]);
+          final gastosPorSolicitud = <String, List<Map<String, dynamic>>>{};
+          for (final gasto in List<Map<String, dynamic>>.from(rendiciones[0] as List)) {
+            gastosPorSolicitud.putIfAbsent(gasto['solicitud_gasto_id'].toString(), () => []).add(gasto);
+          }
+          final devolucionesPorSolicitud = <String, List<Map<String, dynamic>>>{};
+          for (final devolucion in List<Map<String, dynamic>>.from(rendiciones[1] as List)) {
+            devolucionesPorSolicitud.putIfAbsent(devolucion['solicitud_gasto_id'].toString(), () => []).add(devolucion);
+          }
+          solicitudesGasto = solicitudesGasto.map((solicitud) {
+            final id = solicitud['id'].toString();
+            return {
+              ...solicitud,
+              'anticipo_gastos': gastosPorSolicitud[id] ?? const <Map<String, dynamic>>[],
+              'anticipo_devoluciones': devolucionesPorSolicitud[id] ?? const <Map<String, dynamic>>[],
+            };
+          }).toList();
+        }
         cierres = List<Map<String, dynamic>>.from(detalles[6] as List);
+      }
+      if (!puedeEditar && puedeAprobar) {
+        final solicitudesAprobables = List<Map<String, dynamic>>.from(
+          await _db
+              .from('tesoreria_solicitudes_gasto')
+              .select(
+                'id, actividad_id, refrigerio_solicitud_id, culto_familiar_evento_id, categoria, descripcion, beneficiario, monto, solicitado_por, estado, aprobada_por, aprobada_en, nota_aprobacion, movimiento_id, pagada_por, pagada_en, forma_pago_reportada, comprobante_pago_reportado_path, referencia_pago_reportada, pago_reportado_por, pago_reportado_en, cargo_solicitante_id, cargo_solicitante_nombre, es_anticipo, actividad_nombre, forma_entrega, comprobante_entrega_path, referencia_entrega, created_at',
+              )
+              .eq('organizacion_id', widget.organizacionId)
+              .eq('estado', 'pendiente')
+              .order('created_at', ascending: false),
+        );
+        solicitudesGasto = solicitudesAprobables
+            .map((solicitud) => {
+                  ...solicitud,
+                  'solicitado_por_nombre': 'Miembro',
+                  'anticipo_gastos': const <Map<String, dynamic>>[],
+                  'anticipo_devoluciones': const <Map<String, dynamic>>[],
+                })
+            .toList();
       }
       if (!mounted) return;
       setState(() {
@@ -379,6 +433,14 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
     if (date == null) return 'Fecha no disponible';
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
+
+  Widget _datoTesoreria(String etiqueta, String valor) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text('$etiqueta: $valor'),
+        ),
+      );
 
   Future<List<String>> _cargarPersonasOrganizacion() async {
     final membresias = await _db
@@ -1093,8 +1155,11 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
           _mensaje('Usa una imagen JPG, PNG o WEBP.');
           return;
         }
-        path =
-            '${widget.organizacionId}/${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1000000000)}.$extension';
+        final nombreArchivo =
+            '${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1000000000)}.$extension';
+        path = solicitud['es_anticipo'] == true
+            ? '${widget.organizacionId}/anticipos/${solicitud['id']}/entrega/$nombreArchivo'
+            : '${widget.organizacionId}/$nombreArchivo';
         await _db.storage
             .from('tesoreria_comprobantes')
             .uploadBinary(
@@ -1122,6 +1187,44 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
         } catch (_) {}
       }
       _mensaje('No se pudo registrar el pago: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  Future<void> _confirmarDevolucionAnticipo(
+    Map<String, dynamic> devolucion,
+  ) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Confirmar devolución'),
+        content: Text(
+          '¿Confirmas que recibiste ${_dinero(_monto(devolucion))} de devolución por ${devolucion['forma_pago'] == 'qr' ? 'QR' : 'efectivo'}? Al confirmar, se registrará como ingreso en el libro de caja.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Confirmar recepción'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar != true) return;
+    setState(() => _guardando = true);
+    try {
+      await _db.rpc(
+        'coral_tesoreria_anticipo_confirmar_devolucion',
+        params: {'p_devolucion_id': devolucion['id']},
+      );
+      await _cargar();
+      _mensaje('Devolución confirmada y registrada en el libro de caja.');
+    } catch (error) {
+      _mensaje('No se pudo confirmar la devolución: $error');
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
@@ -1155,6 +1258,28 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
       );
     } catch (e) {
       _mensaje('No se pudo abrir el comprobante: $e');
+    }
+  }
+
+  Future<void> _verComprobanteAnticipo(String? path, String titulo) async {
+    if (path == null || path.isEmpty) return;
+    try {
+      final url = await _db.storage
+          .from('tesoreria_comprobantes')
+          .createSignedUrl(path, 3600);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(titulo),
+          content: SizedBox(width: 480, child: Image.network(url, fit: BoxFit.contain)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cerrar')),
+          ],
+        ),
+      );
+    } catch (error) {
+      _mensaje('No se pudo abrir el comprobante: $error');
     }
   }
 
@@ -2704,7 +2829,7 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                       ),
                   ],
                 ),
-                if (_puedeVerDetalle) ...[
+                if (_puedeVerDetalle || _puedeAprobarGastos) ...[
                   const SizedBox(height: 8),
                   Text(
                     'Solicitudes de gasto',
@@ -2730,6 +2855,162 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                     final detallePago = pagoReportado
                         ? '\nRefrigerio reportó pago por ${formaReportada ?? '—'}${solicitud['referencia_pago_reportada'] == null ? '' : ' · Ref. ${solicitud['referencia_pago_reportada']}'}${aprobado ? ' · Verifica comprobante y registra en caja' : ''}'
                         : '';
+                    if (solicitud['es_anticipo'] == true) {
+                      final gastos = List<Map<String, dynamic>>.from(
+                        solicitud['anticipo_gastos'] as List? ?? const [],
+                      );
+                      final devoluciones = List<Map<String, dynamic>>.from(
+                        solicitud['anticipo_devoluciones'] as List? ?? const [],
+                      );
+                      final gastado = gastos.fold<double>(
+                        0,
+                        (total, gasto) => total + _monto(gasto),
+                      );
+                      final devuelto = devoluciones
+                          .where((fila) => fila['estado'] == 'confirmada')
+                          .fold<double>(0, (total, fila) => total + _monto(fila));
+                      return Card(
+                        child: ExpansionTile(
+                          leading: Icon(
+                            pendiente
+                                ? Icons.hourglass_top
+                                : aprobado
+                                    ? Icons.account_balance_wallet_outlined
+                                    : solicitud['estado'] == 'pagado'
+                                        ? Icons.payments_outlined
+                                        : Icons.receipt_long_outlined,
+                          ),
+                          title: Text(
+                            'Anticipo · ${_dinero(_monto(solicitud))}',
+                          ),
+                          subtitle: Text(
+                            '${solicitud['actividad_nombre']} · ${solicitud['solicitado_por_nombre']} · Estado: ${solicitud['estado']}',
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          children: [
+                            _datoTesoreria('Cartera solicitante', solicitud['cargo_solicitante_nombre']?.toString() ?? 'Cartera'),
+                            _datoTesoreria('Responsable', solicitud['beneficiario']?.toString() ?? '—'),
+                            _datoTesoreria('Motivo', solicitud['descripcion']?.toString() ?? ''),
+                            if (solicitud['estado'] == 'pagado') ...[
+                              _datoTesoreria(
+                                'Entrega registrada',
+                                'Por Tesorería',
+                              ),
+                              _datoTesoreria(
+                                'Fecha de entrega',
+                                _fecha(solicitud['pagada_en']),
+                              ),
+                              _datoTesoreria(
+                                'Monto entregado',
+                                _dinero(_monto(solicitud)),
+                              ),
+                              _datoTesoreria(
+                                'Forma de entrega',
+                                solicitud['forma_entrega'] == 'qr'
+                                    ? 'QR'
+                                    : 'Efectivo',
+                              ),
+                              if (solicitud['referencia_entrega']
+                                      ?.toString()
+                                      .trim()
+                                      .isNotEmpty ==
+                                  true)
+                                _datoTesoreria(
+                                  'Referencia de entrega',
+                                  solicitud['referencia_entrega'].toString(),
+                                ),
+                              if (solicitud['comprobante_entrega_path']
+                                      ?.toString()
+                                      .isNotEmpty ==
+                                  true)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: () => _verComprobanteAnticipo(
+                                      solicitud['comprobante_entrega_path']
+                                          ?.toString(),
+                                      'Comprobante de entrega del anticipo',
+                                    ),
+                                    icon: const Icon(Icons.image_outlined),
+                                    label: const Text(
+                                      'Ver comprobante de entrega',
+                                    ),
+                                  ),
+                                ),
+                            ] else
+                              _datoTesoreria(
+                                'Monto solicitado',
+                                _dinero(_monto(solicitud)),
+                              ),
+                            if (solicitud['estado'] == 'pagado') ...[
+                              _datoTesoreria('Gastos rendidos', _dinero(gastado)),
+                              _datoTesoreria('Devoluciones confirmadas', _dinero(devuelto)),
+                              ...gastos.map((gasto) => ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: const Icon(Icons.receipt_long_outlined),
+                                    title: Text('${gasto['descripcion']} · ${_dinero(_monto(gasto))}'),
+                                    subtitle: Text('${_fecha(gasto['fecha'])} · ${gasto['forma_pago'] == 'qr' ? 'QR' : 'Efectivo'}'),
+                                    trailing: gasto['comprobante_path']?.toString().isNotEmpty == true
+                                        ? IconButton(
+                                            tooltip: 'Ver comprobante del gasto',
+                                            onPressed: () => _verComprobanteAnticipo(gasto['comprobante_path']?.toString(), 'Comprobante del gasto'),
+                                            icon: const Icon(Icons.image_outlined),
+                                          )
+                                        : null,
+                                  )),
+                              ...devoluciones.map((devolucion) => ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(devolucion['estado'] == 'confirmada' ? Icons.check_circle_outline : Icons.pending_outlined),
+                                    title: Text('Devolución · ${_dinero(_monto(devolucion))} · ${devolucion['forma_pago'] == 'qr' ? 'QR' : 'Efectivo'}'),
+                                    subtitle: Text(devolucion['estado'] == 'confirmada' ? 'Confirmada y registrada en caja' : 'Reportada; falta confirmar recepción'),
+                                    trailing: Wrap(
+                                      spacing: 0,
+                                      children: [
+                                        if (devolucion['comprobante_path']?.toString().isNotEmpty == true)
+                                          IconButton(
+                                            tooltip: 'Ver comprobante de devolución',
+                                            onPressed: () => _verComprobanteAnticipo(devolucion['comprobante_path']?.toString(), 'Comprobante de devolución'),
+                                            icon: const Icon(Icons.image_outlined),
+                                          ),
+                                        if (devolucion['estado'] == 'pendiente' && _puedeEditar)
+                                          IconButton(
+                                            tooltip: 'Confirmar recepción y registrar ingreso',
+                                            onPressed: _guardando ? null : () => _confirmarDevolucionAnticipo(devolucion),
+                                            icon: const Icon(Icons.move_to_inbox_outlined),
+                                          ),
+                                      ],
+                                    ),
+                                  )),
+                            ],
+                            if (pendiente && _puedeAprobarGastos && !yoSolicite)
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: _guardando ? null : () => _resolverSolicitudGasto(solicitud, true),
+                                    icon: const Icon(Icons.check),
+                                    label: const Text('Aprobar'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _guardando ? null : () => _resolverSolicitudGasto(solicitud, false),
+                                    icon: const Icon(Icons.close),
+                                    label: const Text('Rechazar'),
+                                  ),
+                                ],
+                              ),
+                            if (aprobado && _puedeEditar)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FilledButton.icon(
+                                  onPressed: _guardando ? null : () => _registrarPagoSolicitud(solicitud),
+                                  icon: const Icon(Icons.payments_outlined),
+                                  label: const Text('Entregar anticipo'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }
                     return Card(
                       child: ListTile(
                         leading: Icon(

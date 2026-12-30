@@ -6,12 +6,10 @@ class CalendarioOrganizacionScreen extends StatefulWidget {
     super.key,
     required this.organizacionId,
     this.eventoId,
-    this.cargoId,
   });
 
   final String organizacionId;
   final String? eventoId;
-  final String? cargoId;
 
   @override
   State<CalendarioOrganizacionScreen> createState() =>
@@ -282,10 +280,7 @@ class _CalendarioOrganizacionScreenState
   bool _puedeAgendar = false;
   bool _esEditorGeneral = false;
   bool _guardando = false;
-  bool _esPropietario = false;
   String? _eventoInicialId;
-  String? _miembroId;
-  List<Map<String, dynamic>> _misCargos = [];
   String _nombreUsuario = 'Miembro de la directiva';
   String? _error;
 
@@ -340,8 +335,6 @@ class _CalendarioOrganizacionScreenState
       ) as bool;
 
       final miembroId = membresia['id'].toString();
-      final esPropietario =
-          membresia['rol']?.toString().toLowerCase() == 'propietario';
       final cargos = List<Map<String, dynamic>>.from(
         await _db
             .from('organizacion_cargos_directiva')
@@ -385,9 +378,6 @@ class _CalendarioOrganizacionScreenState
       setState(() {
         _puedeAgendar = puedeAgendar;
         _esEditorGeneral = editorGeneral;
-        _esPropietario = esPropietario;
-        _miembroId = miembroId;
-        _misCargos = cargos;
         _areas = {
           'Directiva general',
           ...cargos
@@ -557,176 +547,7 @@ class _CalendarioOrganizacionScreenState
     }
   }
 
-  Future<void> _solicitarApoyoLogistica(
-    Map<String, dynamic> evento,
-  ) async {
-    if (!_puedeAgendar || evento['estado'] == 'cancelada' || _guardando) return;
-    final opcionesCargo = <Map<String, dynamic>>[
-      if (_esPropietario)
-        {'id': '__primer_lider__', 'nombre': 'Primer líder'},
-      ..._misCargos,
-    ];
-    if (opcionesCargo.isEmpty) {
-      _mensaje('Tu cuenta no tiene una cartera asignada para enviar la solicitud.');
-      return;
-    }
-    var cargoId = opcionesCargo.first['id'].toString();
-    final cargoInicial = widget.cargoId;
-    if (cargoInicial != null &&
-        opcionesCargo.any((cargo) => cargo['id'].toString() == cargoInicial)) {
-      cargoId = cargoInicial;
-    }
-    final servicios = <String>{};
-    final detalle = TextEditingController();
-    final enviar = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refrescar) => AlertDialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          title: Text('Solicitar apoyo de Logística · ${evento['titulo']}'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: cargoId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Cartera que solicita el servicio',
-                    ),
-                    items: opcionesCargo
-                        .map(
-                          (cargo) => DropdownMenuItem<String>(
-                            value: cargo['id'].toString(),
-                            child: Text(cargo['nombre'].toString()),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) refrescar(() => cargoId = value);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '¿Qué necesita la actividad?',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: servicios.contains('transporte'),
-                    title: const Text('Transporte de personas o materiales'),
-                    onChanged: (value) => refrescar(() {
-                      if (value == true) {
-                        servicios.add('transporte');
-                      } else {
-                        servicios.remove('transporte');
-                      }
-                    }),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: servicios.contains('materiales'),
-                    title: const Text('Sillas, mesas y materiales'),
-                    onChanged: (value) => refrescar(() {
-                      if (value == true) {
-                        servicios.add('materiales');
-                      } else {
-                        servicios.remove('materiales');
-                      }
-                    }),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: servicios.contains('iluminacion'),
-                    title: const Text('Iluminación y montaje'),
-                    onChanged: (value) => refrescar(() {
-                      if (value == true) {
-                        servicios.add('iluminacion');
-                      } else {
-                        servicios.remove('iluminacion');
-                      }
-                    }),
-                  ),
-                  TextField(
-                    controller: detalle,
-                    minLines: 2,
-                    maxLines: 4,
-                    maxLength: 2000,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(
-                      labelText: 'Detalles para Logística',
-                      hintText: 'Cantidad de personas, horarios o necesidades específicas.',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              icon: const Icon(Icons.send_outlined),
-              label: const Text('Enviar a Logística'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (enviar != true || !mounted) {
-      detalle.dispose();
-      return;
-    }
-    if (servicios.isEmpty) {
-      detalle.dispose();
-      _mensaje('Selecciona al menos un servicio que necesites.');
-      return;
-    }
-    setState(() => _guardando = true);
-    try {
-      await _db.rpc(
-        'coral_logistica_crear_solicitud',
-        params: {
-          'p_actividad_id': evento['id'],
-          'p_cargo_id': cargoId == '__primer_lider__' ? null : cargoId,
-          'p_servicios': servicios.toList(),
-          'p_detalle': detalle.text.trim(),
-        },
-      );
-      _mensaje('La solicitud fue enviada al encargado de Logística.');
-    } catch (error) {
-      _mensaje('No se pudo enviar la solicitud: $error');
-    } finally {
-      detalle.dispose();
-      if (mounted) setState(() => _guardando = false);
-    }
-  }
-
   Future<void> _detalleEvento(Map<String, dynamic> evento) async {
-    List<Map<String, dynamic>> solicitudesLogistica = [];
-    final miembroId = _miembroId;
-    if (miembroId != null) {
-      try {
-        final filas = await _db
-            .from('organizacion_logistica_solicitudes')
-            .select(
-              'id, cargo_solicitante_nombre, servicios, detalle, estado, respuesta_logistica',
-            )
-            .eq('actividad_id', evento['id'].toString())
-            .eq('solicitante_miembro_id', miembroId)
-            .order('creada_en', ascending: false);
-        solicitudesLogistica = List<Map<String, dynamic>>.from(filas);
-      } catch (_) {
-        // El calendario sigue abriendo aunque todavía no esté aplicada la migración.
-      }
-    }
     if (!mounted) return;
     final accion = await showDialog<String>(
       context: context,
@@ -752,21 +573,6 @@ class _CalendarioOrganizacionScreenState
                 _datoDetalle('Agendada por', evento['creado_por_nombre'].toString()),
                 if (evento['estado'] == 'realizada')
                   _datoDetalle('Qué se hizo', evento['resultado'].toString()),
-                if (solicitudesLogistica.isNotEmpty) ...[
-                  const Divider(),
-                  Text(
-                    'Mis solicitudes a Logística',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  ...solicitudesLogistica.map((solicitud) => Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          '${solicitud['cargo_solicitante_nombre']} · ${solicitud['estado']}\n'
-                          'Servicios: ${(solicitud['servicios'] as List? ?? const []).join(', ')}'
-                          '${solicitud['respuesta_logistica']?.toString().trim().isNotEmpty == true ? '\nRespuesta: ${solicitud['respuesta_logistica']}' : ''}',
-                        ),
-                      )),
-                ],
               ],
             ),
           ),
@@ -776,12 +582,6 @@ class _CalendarioOrganizacionScreenState
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Cerrar'),
           ),
-          if (_puedeAgendar && evento['estado'] != 'cancelada')
-            TextButton.icon(
-              onPressed: () => Navigator.pop(dialogContext, 'solicitar_logistica'),
-              icon: const Icon(Icons.local_shipping_outlined),
-              label: const Text('Solicitar apoyo a Logística'),
-            ),
           if (_puedeEditar(evento) && evento['estado'] != 'cancelada') ...[
             if (evento['estado'] != 'realizada')
               TextButton(
@@ -808,8 +608,6 @@ class _CalendarioOrganizacionScreenState
       await _marcarRealizada(evento);
     } else if (accion == 'cancelar') {
       await _cambiarEstado(evento, 'cancelada');
-    } else if (accion == 'solicitar_logistica') {
-      await _solicitarApoyoLogistica(evento);
     }
   }
 

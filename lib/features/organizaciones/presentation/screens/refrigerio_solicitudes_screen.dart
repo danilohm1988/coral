@@ -27,6 +27,7 @@ class _RefrigerioSolicitudesScreenState
   String? _miembroId;
   String _nombreCargo = 'Área de trabajo';
   String? _error;
+  List<Map<String, dynamic>> _actividadesCalendario = [];
   List<Map<String, dynamic>> _solicitudes = [];
   Map<String, String> _nombres = {};
   Map<String, String> _cargos = {};
@@ -72,6 +73,13 @@ class _RefrigerioSolicitudesScreenState
             .from('organizacion_cargos_directiva')
             .select('id, nombre, asignado_miembro_id')
             .eq('organizacion_id', widget.organizacionId),
+        _db
+            .from('organizacion_calendario_actividades')
+            .select('id, titulo, empieza_en, lugar, estado')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('estado', 'programada')
+            .gte('empieza_en', DateTime.now().toUtc().toIso8601String())
+            .order('empieza_en'),
       ]);
       final membresia = resultados[0];
       if (membresia == null) {
@@ -80,6 +88,9 @@ class _RefrigerioSolicitudesScreenState
       final miembroId = membresia['id'].toString();
       final miembros = List<Map<String, dynamic>>.from(resultados[3] as List);
       final cargosRows = List<Map<String, dynamic>>.from(resultados[4] as List);
+      final actividadesCalendario = List<Map<String, dynamic>>.from(
+        resultados[5] as List,
+      );
       final cargos = {
         for (final cargo in cargosRows)
           cargo['id'].toString(): cargo['nombre']?.toString() ?? 'Área',
@@ -206,6 +217,7 @@ class _RefrigerioSolicitudesScreenState
         _esEquipoRefrigerio = resultados[1] == true;
         _puedeSolicitar = puedeSolicitar;
         _nombreCargo = nombreCargo;
+        _actividadesCalendario = actividadesCalendario;
         _solicitudes = solicitudes;
         _nombres = nombres;
         _cargos = cargos;
@@ -229,6 +241,24 @@ class _RefrigerioSolicitudesScreenState
     return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${fecha.hour.toString().padLeft(2, '0')}:${fecha.minute.toString().padLeft(2, '0')}';
   }
 
+  String _mesActualTexto() {
+    const meses = [
+      'enero',
+      'febrero',
+      'marzo',
+      'abril',
+      'mayo',
+      'junio',
+      'julio',
+      'agosto',
+      'septiembre',
+      'octubre',
+      'noviembre',
+      'diciembre',
+    ];
+    return meses[DateTime.now().month - 1];
+  }
+
   String _estado(String? estado) => switch (estado) {
     'aceptada' => 'Aceptada por Refrigerio',
     'rechazada' => 'No se pudo aceptar',
@@ -246,16 +276,16 @@ class _RefrigerioSolicitudesScreenState
     });
   }
 
-  Future<void> _crearSolicitud({bool cumpleanos = false}) async {
+  Future<void> _crearSolicitud() async {
     if (!_puedeSolicitar || _guardando) return;
-    final actividad = TextEditingController(
-      text: cumpleanos ? 'Celebración de cumpleañeros del mes' : '',
-    );
+    final actividad = TextEditingController();
     final lugar = TextEditingController();
     final porciones = TextEditingController();
     final detalle = TextEditingController();
     var fecha = DateTime.now().add(const Duration(days: 7));
     var hora = const TimeOfDay(hour: 18, minute: 0);
+    String? actividadSeleccionada;
+    String? actividadCalendarioId;
     final datos = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -272,23 +302,77 @@ class _RefrigerioSolicitudesScreenState
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('Solicitud desde: $_nombreCargo'),
-                  TextField(
-                    controller: actividad,
-                    maxLength: 160,
+                  DropdownButtonFormField<String>(
+                    initialValue: actividadSeleccionada,
+                    isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Nombre de la actividad',
+                      labelText: 'Actividad para la que solicitas Refrigerio',
+                      helperText: 'Usa el nombre compartido en el Calendario general.',
                     ),
+                    items: [
+                      ..._actividadesCalendario.map(
+                        (evento) => DropdownMenuItem<String>(
+                          value: 'calendario:${evento['id']}',
+                          child: Text(
+                            '${evento['titulo']?.toString() ?? 'Actividad'} · ${_fecha(evento['empieza_en'])}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'cumpleanos',
+                        child: Text(
+                          'Cumpleañeros de ${_mesActualTexto()}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const DropdownMenuItem<String>(
+                        value: 'otra',
+                        child: Text(
+                          'Otra actividad (no está en el calendario)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    onChanged: (seleccion) => refrescar(() {
+                      actividadSeleccionada = seleccion;
+                      actividadCalendarioId = seleccion != null &&
+                              seleccion.startsWith('calendario:')
+                          ? seleccion.substring('calendario:'.length)
+                          : null;
+                      Map<String, dynamic>? eventoElegido;
+                      for (final evento in _actividadesCalendario) {
+                        if (seleccion == 'calendario:${evento['id']}') {
+                          eventoElegido = evento;
+                          break;
+                        }
+                      }
+                      if (eventoElegido != null) {
+                        actividad.text = eventoElegido['titulo']?.toString() ?? '';
+                        final inicio = DateTime.tryParse(
+                          eventoElegido['empieza_en']?.toString() ?? '',
+                        )?.toLocal();
+                        if (inicio != null) {
+                          fecha = inicio;
+                          hora = TimeOfDay.fromDateTime(inicio);
+                        }
+                        lugar.text = eventoElegido['lugar']?.toString() ?? '';
+                      } else if (seleccion == 'cumpleanos') {
+                        actividad.text = 'Cumpleañeros de ${_mesActualTexto()}';
+                      } else {
+                        actividad.clear();
+                      }
+                    }),
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => refrescar(() {
-                        actividad.text = 'Celebración de cumpleañeros del mes';
-                      }),
-                      icon: const Icon(Icons.cake_outlined),
-                      label: const Text('Celebración de cumpleaños del mes'),
+                  if (actividadSeleccionada == 'otra')
+                    TextField(
+                      controller: actividad,
+                      maxLength: 160,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Nombre de la actividad',
+                      ),
                     ),
-                  ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Fecha y hora'),
@@ -386,6 +470,24 @@ class _RefrigerioSolicitudesScreenState
     if (datos == null || !mounted) return;
     setState(() => _guardando = true);
     try {
+      final calendarioId = actividadCalendarioId;
+      if (calendarioId != null) {
+        final actividadVigente = await _db
+            .from('organizacion_calendario_actividades')
+            .select('titulo')
+            .eq('id', calendarioId)
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('estado', 'programada')
+            .gte('empieza_en', DateTime.now().toUtc().toIso8601String())
+            .maybeSingle();
+        if (actividadVigente == null) {
+          throw Exception(
+            'La actividad fue cancelada o ya comenzó. Actualiza la lista y elige otra actividad futura.',
+          );
+        }
+        datos['actividad'] = actividadVigente['titulo']?.toString() ??
+            datos['actividad'];
+      }
       await _db.from('organizacion_refrigerio_solicitudes').insert({
         'organizacion_id': widget.organizacionId,
         'solicitante_miembro_id': _miembroId,
@@ -1000,18 +1102,6 @@ class _RefrigerioSolicitudesScreenState
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _guardando ? null : () => _crearSolicitud(),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _guardando
-                      ? null
-                      : () => _crearSolicitud(cumpleanos: true),
-                  icon: const Icon(Icons.cake_outlined),
-                  label: const Text(
-                    'Solicitar Refrigerio para cumpleaños del mes',
-                  ),
                 ),
               ),
             ],

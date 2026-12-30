@@ -311,6 +311,7 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
         texto.contains('2do directora del coral') ||
         texto.contains('segunda directora del coral') ||
         texto.contains('segundo directora del coral') ||
+        texto.contains('3era directora del coral') ||
         texto.contains('3ra directora del coral') ||
         texto.contains('3er directora del coral') ||
         texto.contains('tercera directora del coral') ||

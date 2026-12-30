@@ -19,12 +19,12 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
   final _db = Supabase.instance.client;
   bool _cargando = true;
   bool _guardando = false;
+  String _filtroSolicitudes = 'pendiente';
   String? _error;
   String? _miembroId;
   List<Map<String, dynamic>> _eventos = [];
   List<Map<String, dynamic>> _comisiones = [];
   List<Map<String, dynamic>> _solicitudes = [];
-  List<Map<String, dynamic>> _actividadesCalendario = [];
   List<Map<String, dynamic>> _miembros = [];
   Map<String, String> _nombres = {};
 
@@ -84,7 +84,7 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
             .eq('estado', 'activo'),
         _db
             .from('organizacion_logistica_solicitudes')
-            .select('id, actividad_id, solicitante_miembro_id, cargo_solicitante_nombre, servicios, detalle, estado, respuesta_logistica, creada_en')
+            .select('id, actividad_nombre, solicitante_miembro_id, cargo_solicitante_nombre, servicios, articulo_traslado, lugar_origen, lugar_destino, fecha_servicio, entregar_a, detalle, estado, respuesta_logistica, creada_en')
             .eq('organizacion_id', widget.organizacionId)
             .order('creada_en', ascending: false),
       ]);
@@ -106,19 +106,6 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
       }
       final miembros = List<Map<String, dynamic>>.from(inicio[4] as List);
       final solicitudes = List<Map<String, dynamic>>.from(inicio[5] as List);
-      final actividadIds = solicitudes
-          .map((fila) => fila['actividad_id'].toString())
-          .toSet()
-          .toList();
-      final actividades = actividadIds.isEmpty
-          ? <Map<String, dynamic>>[]
-          : List<Map<String, dynamic>>.from(
-              await _db
-                  .from('organizacion_calendario_actividades')
-                  .select('id, titulo, empieza_en, lugar')
-                  .eq('organizacion_id', widget.organizacionId)
-                  .inFilter('id', actividadIds),
-            );
       final usuarios = miembros
           .map((row) => row['usuario_id'].toString())
           .toSet()
@@ -155,7 +142,6 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
         _comisiones = List<Map<String, dynamic>>.from(inicio[3] as List);
         _miembros = miembros;
         _solicitudes = solicitudes;
-        _actividadesCalendario = actividades;
         _nombres = nombres;
         _cargando = false;
         _error = null;
@@ -184,22 +170,6 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
     return null;
   }
 
-  Map<String, dynamic>? _eventoPorCalendario(String? actividadId) {
-    if (actividadId == null) return null;
-    for (final evento in _eventos) {
-      if (evento['calendario_id']?.toString() == actividadId) return evento;
-    }
-    return null;
-  }
-
-  Map<String, dynamic>? _actividadCalendario(String? actividadId) {
-    if (actividadId == null) return null;
-    for (final actividad in _actividadesCalendario) {
-      if (actividad['id']?.toString() == actividadId) return actividad;
-    }
-    return null;
-  }
-
   List<String> _asignados(Map<String, dynamic> comision) =>
       (comision['asignados_miembro_ids'] as List? ?? const [])
           .map((id) => id.toString())
@@ -214,6 +184,37 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
       _ => servicio,
     }).join(', ');
   }
+
+  List<Map<String, dynamic>> get _solicitudesVisibles =>
+      _solicitudes.where((solicitud) {
+        final estado = solicitud['estado']?.toString() ?? 'pendiente';
+        return switch (_filtroSolicitudes) {
+          'pendiente' => estado == 'pendiente',
+          'aceptada' => estado == 'aceptada',
+          'completada' => estado == 'completada',
+          'cerrada' => estado == 'no_disponible' || estado == 'cancelada',
+          _ => true,
+        };
+      }).toList();
+
+  int _cantidadSolicitudes(String filtro) => _solicitudes.where((solicitud) {
+        final estado = solicitud['estado']?.toString() ?? 'pendiente';
+        return switch (filtro) {
+          'pendiente' => estado == 'pendiente',
+          'aceptada' => estado == 'aceptada',
+          'completada' => estado == 'completada',
+          'cerrada' => estado == 'no_disponible' || estado == 'cancelada',
+          _ => false,
+        };
+      }).length;
+
+  String _nombreFiltroSolicitud(String filtro) => switch (filtro) {
+        'pendiente' => 'Recibidas',
+        'aceptada' => 'En atención',
+        'completada' => 'Completadas',
+        'cerrada' => 'No disponibles',
+        _ => filtro,
+      };
 
   Future<void> _responderSolicitud(Map<String, dynamic> solicitud) async {
     if (_guardando) return;
@@ -627,20 +628,37 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
               'Solicitudes recibidas de las carteras',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (_solicitudes.isEmpty)
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final filtro in const [
+                    'pendiente',
+                    'aceptada',
+                    'completada',
+                    'cerrada',
+                  ]) ...[
+                    if (filtro != 'pendiente') const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text(
+                        '${_nombreFiltroSolicitud(filtro)} (${_cantidadSolicitudes(filtro)})',
+                      ),
+                      selected: _filtroSolicitudes == filtro,
+                      onSelected: (_) => setState(() => _filtroSolicitudes = filtro),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (_solicitudesVisibles.isEmpty)
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text('Todavía no hay solicitudes de apoyo logístico.'),
+                  child: Text('No hay solicitudes en este estado.'),
                 ),
               ),
-            ..._solicitudes.map((solicitud) {
-              final evento = _eventoPorCalendario(
-                solicitud['actividad_id']?.toString(),
-              );
-              final actividad = _actividadCalendario(
-                solicitud['actividad_id']?.toString(),
-              );
+            ..._solicitudesVisibles.map((solicitud) {
               final estado = switch (solicitud['estado']?.toString()) {
                 'aceptada' => 'Aceptada',
                 'no_disponible' => 'No disponible',
@@ -657,17 +675,28 @@ class _LogisticaScreenState extends State<LogisticaScreen> {
                             ? Icons.event_busy_outlined
                             : Icons.local_shipping_outlined,
                   ),
-                  title: Text(actividad?['titulo']?.toString() ?? evento?['titulo']?.toString() ?? 'Actividad del calendario'),
+                  title: Text(
+                    solicitud['actividad_nombre']?.toString().trim().isNotEmpty == true
+                        ? solicitud['actividad_nombre'].toString()
+                        : 'Solicitud logística',
+                  ),
                   subtitle: Text(
                     '${solicitud['cargo_solicitante_nombre']} · $estado · ${_serviciosTexto(solicitud['servicios'])}',
                   ),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: [
-                    _dato('Fecha', _fecha(actividad?['empieza_en'] ?? evento?['empieza_en'])),
-                    if (actividad?['lugar']?.toString().trim().isNotEmpty == true)
-                      _dato('Lugar', actividad!['lugar'].toString()),
+                    if (solicitud['articulo_traslado']?.toString().trim().isNotEmpty == true)
+                      _dato('Qué hay que trasladar', solicitud['articulo_traslado'].toString()),
+                    if (solicitud['lugar_origen']?.toString().trim().isNotEmpty == true)
+                      _dato('Lugar de inicio', solicitud['lugar_origen'].toString()),
+                    if (solicitud['lugar_destino']?.toString().trim().isNotEmpty == true)
+                      _dato('Lugar de destino', solicitud['lugar_destino'].toString()),
+                    if (solicitud['fecha_servicio'] != null)
+                      _dato('Fecha y hora del traslado', _fecha(solicitud['fecha_servicio'])),
+                    if (solicitud['entregar_a']?.toString().trim().isNotEmpty == true)
+                      _dato('Entregar a', solicitud['entregar_a'].toString()),
                     if (solicitud['detalle']?.toString().trim().isNotEmpty == true)
-                      _dato('Detalle solicitado', solicitud['detalle'].toString()),
+                      _dato('Nota', solicitud['detalle'].toString()),
                     if (solicitud['respuesta_logistica']?.toString().trim().isNotEmpty == true)
                       _dato('Respuesta de Logística', solicitud['respuesta_logistica'].toString()),
                     if (solicitud['estado'] != 'cancelada')

@@ -33,6 +33,9 @@ import '../../features/organizaciones/presentation/screens/calendario_organizaci
 import '../../features/organizaciones/presentation/screens/cultos_familiares_screen.dart';
 import '../../features/organizaciones/presentation/screens/refrigerio_solicitudes_screen.dart';
 import '../../features/organizaciones/presentation/screens/logistica_screen.dart';
+import '../../features/organizaciones/presentation/screens/logistica_solicitud_screen.dart';
+import '../../features/organizaciones/presentation/screens/tesoreria_anticipo_screen.dart';
+import '../../features/organizaciones/presentation/screens/decoracion_solicitudes_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/inicio',
@@ -132,7 +135,6 @@ final appRouter = GoRouter(
       builder: (context, state) => CalendarioOrganizacionScreen(
         organizacionId: state.pathParameters['id']!,
         eventoId: state.uri.queryParameters['evento'],
-        cargoId: state.uri.queryParameters['cargo'],
       ),
     ),
     GoRoute(
@@ -148,8 +150,29 @@ final appRouter = GoRouter(
       ),
     ),
     GoRoute(
+      path: '/organizacion/:id/decoracion-solicitudes',
+      builder: (context, state) => DecoracionSolicitudesScreen(
+        organizacionId: state.pathParameters['id']!,
+        cargoId: state.uri.queryParameters['cargo'],
+      ),
+    ),
+    GoRoute(
       path: '/organizacion/:id/logistica/:cargoId',
       builder: (context, state) => LogisticaScreen(
+        organizacionId: state.pathParameters['id']!,
+        cargoId: state.pathParameters['cargoId']!,
+      ),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/logistica-solicitud/:cargoId',
+      builder: (context, state) => LogisticaSolicitudScreen(
+        organizacionId: state.pathParameters['id']!,
+        cargoId: state.pathParameters['cargoId']!,
+      ),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/cartera/:cargoId/anticipos',
+      builder: (context, state) => TesoreriaAnticipoScreen(
         organizacionId: state.pathParameters['id']!,
         cargoId: state.pathParameters['cargoId']!,
       ),

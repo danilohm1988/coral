@@ -40,7 +40,7 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       '2',
     );
     texto = texto.replaceAll(
-      RegExp(r'\b(3er|3ro|3ra|tercer|tercero|tercera)\b'),
+      RegExp(r'\b(3er|3ero|3era|3ro|3ra|tercer|tercero|tercera)\b'),
       '3',
     );
     texto = texto.replaceAll(
@@ -257,7 +257,8 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
         .replaceAll('ó', 'o')
         .replaceAll('ú', 'u');
     if (normalizado.contains('tesorer')) return ['tesoreria'];
-    if (normalizado.contains('3ra directora del coral') ||
+    if (normalizado.contains('3era directora del coral') ||
+        normalizado.contains('3ra directora del coral') ||
         normalizado.contains('3er directora del coral') ||
         normalizado.contains('tercera directora del coral') ||
         normalizado.contains('tercer directora del coral')) {
@@ -325,7 +326,7 @@ class _EquipoLiderazgoScreenState extends State<EquipoLiderazgoScreen> {
       {'nombre':'Tercer líder','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':tareasTercerLider},
       {'nombre':'1ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Dirigir y coordinar el trabajo general del coral; definir el plan de ensayos y presentaciones; coordinar el repertorio con líderes de músicos y alabanza; tomar las decisiones generales.'},
       {'nombre':'2da directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar y suplir a la primera directora; colaborar en ensayos, asistencia y seguimiento de ausencias, conservando las funciones actuales de dirección.'},
-      {'nombre':'3ra directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Mantener al día la lista de integrantes, sus rangos de voz y músicos; apoyar la selección y el seguimiento de solistas en coordinación con la primera y segunda directora.'},
+      {'nombre':'3era directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Mantener al día la lista de integrantes, sus rangos de voz y músicos; apoyar la selección y el seguimiento de solistas en coordinación con la primera y segunda directora.'},
       {'nombre':'4ta directora del coral','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar en el calendario general las actividades del coral, las invitaciones de otras iglesias y el aniversario; dar seguimiento a fecha, hora, lugar, responsable y resultado.'},
       {'nombre':'1er líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Coordinar a los músicos, organizar ensayos instrumentales y preparar la participación musical de las actividades.'},
       {'nombre':'2do líder de músicos','afinidad_codigo':null,'equipo_apoyo_automatico':false,'tareas':'Apoyar al primer líder de músicos, dar seguimiento a los instrumentistas y cubrir la coordinación cuando sea necesario.'},

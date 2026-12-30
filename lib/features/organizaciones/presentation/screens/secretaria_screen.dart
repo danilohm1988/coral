@@ -209,8 +209,93 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
     }
   }
 
+  Future<PlatformFile?> _seleccionarPdfActaExterna() async {
+    try {
+      final resultado = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+        withData: true,
+      );
+      if (resultado == null || resultado.files.isEmpty) return null;
+      final archivo = resultado.files.first;
+      if (archivo.extension?.toLowerCase() != 'pdf' || archivo.bytes == null) {
+        _mensaje('Selecciona un archivo PDF que se pueda leer.');
+        return null;
+      }
+      if (archivo.bytes!.lengthInBytes > 15 * 1024 * 1024) {
+        _mensaje('El acta en PDF no puede superar 15 MB.');
+        return null;
+      }
+      return archivo;
+    } catch (e) {
+      _mensaje('No se pudo seleccionar el PDF del acta: $e');
+      return null;
+    }
+  }
+
+  Future<void> _guardarPdfActaExterna({
+    required String actaId,
+    required PlatformFile archivo,
+    required String uid,
+  }) async {
+    final bytes = archivo.bytes;
+    if (bytes == null) throw Exception('No se pudo leer el PDF seleccionado.');
+    final path =
+        '${widget.organizacionId}/$actaId/${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1000000000)}.pdf';
+    try {
+      await _db.storage.from('coral_actas').uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'application/pdf'),
+          );
+      await _db.from('organizacion_acta_adjuntos').insert({
+        'acta_id': actaId,
+        'organizacion_id': widget.organizacionId,
+        'nombre_archivo': archivo.name,
+        'storage_path': path,
+        'mime_type': 'application/pdf',
+        'subido_por': uid,
+      });
+    } catch (_) {
+      try {
+        await _db.storage.from('coral_actas').remove([path]);
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   Future<void> _editarActa([Map<String, dynamic>? acta]) async {
     if (!_puedeEditar) return;
+    var actaRedactadaFuera = false;
+    PlatformFile? pdfExterno;
+    if (acta == null) {
+      final modo = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('¿Cómo prepararás el acta?'),
+          content: const Text(
+            'Elige si la vas a redactar aquí o si ya tienes el documento preparado fuera de Coral.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'coral'),
+              child: const Text('Redactar en Coral'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, 'pdf'),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Subir acta en PDF'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || modo == null) return;
+      actaRedactadaFuera = modo == 'pdf';
+      if (actaRedactadaFuera) {
+        pdfExterno = await _seleccionarPdfActaExterna();
+        if (!mounted || pdfExterno == null) return;
+      }
+    }
     final titulo = TextEditingController(
       text: acta?['titulo']?.toString() ?? '',
     );
@@ -286,7 +371,11 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
         builder: (context, refresh) => AlertDialog(
           insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           constraints: const BoxConstraints(maxWidth: 560),
-          title: Text(acta == null ? 'Nueva acta' : 'Editar borrador'),
+          title: Text(
+            acta == null
+                ? (actaRedactadaFuera ? 'Nueva acta · PDF externo' : 'Nueva acta')
+                : 'Editar borrador',
+          ),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
@@ -445,15 +534,29 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                       alignLabelWithHint: true,
                     ),
                   ),
-                  TextField(
-                    controller: desarrollo,
-                    minLines: 5,
-                    maxLines: 12,
-                    maxLength: 30000,
-                    decoration: const InputDecoration(
-                      labelText: 'Temas tratados y desarrollo',
+                  if (actaRedactadaFuera) ...[
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.picture_as_pdf_outlined),
+                      title: const Text('Acta externa seleccionada'),
+                      subtitle: Text(pdfExterno?.name ?? ''),
                     ),
-                  ),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'El PDF se guardará junto con los datos de esta reunión. Puedes dejar vacíos los temas tratados aquí.',
+                      ),
+                    ),
+                  ] else
+                    TextField(
+                      controller: desarrollo,
+                      minLines: 5,
+                      maxLines: 12,
+                      maxLength: 30000,
+                      decoration: const InputDecoration(
+                        labelText: 'Temas tratados y desarrollo',
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -599,8 +702,26 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
               onConflict: 'acta_id,cargo_id',
             );
       }
+      String? errorPdf;
+      if (pdfExterno != null) {
+        try {
+          await _guardarPdfActaExterna(
+            actaId: actaId,
+            archivo: pdfExterno,
+            uid: uid,
+          );
+        } catch (e) {
+          errorPdf = e.toString();
+        }
+      }
       await _cargar();
-      _mensaje('Acta guardada como borrador.');
+      _mensaje(
+        errorPdf == null
+            ? (pdfExterno == null
+                  ? 'Acta guardada como borrador.'
+                  : 'Acta guardada con el PDF externo.')
+            : 'El borrador quedó guardado, pero no se pudo subir el PDF. Puedes adjuntarlo desde Anexos. $errorPdf',
+      );
     } catch (e) {
       _mensaje('No se pudo guardar el acta: $e');
     } finally {
@@ -1524,7 +1645,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          'Anexos: guarda junto al acta informes de Tesorería, listas, fotos u otros documentos de respaldo.',
+                          'También puedes adjuntar aquí el acta completa en PDF si se redactó fuera de Coral, además de informes y otros documentos de respaldo.',
                         ),
                       ),
                     ),

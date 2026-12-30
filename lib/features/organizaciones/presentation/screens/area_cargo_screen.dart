@@ -23,12 +23,19 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
   bool _guardandoEquipoRefrigerio = false;
   bool _esTitular = false;
   bool _esEncargadaRefrigerio = false;
+  bool _esDecoracionAmbientacion = false;
+  bool _esEquipoDecoracion = false;
   bool _puedeAdministrarEquipoRefrigerio = false;
   String? _error;
   Map<String, dynamic>? _cargo;
   List<Map<String, dynamic>> _equipoRefrigerio = [];
+  List<Map<String, dynamic>> _cumpleanosDelMes = [];
   List<Map<String, dynamic>> _actasPendientes = [];
   List<Map<String, dynamic>> _informesEnviados = [];
+  List<Map<String, dynamic>> _solicitudesLogistica = [];
+  List<Map<String, dynamic>> _solicitudesFondos = [];
+  List<Map<String, dynamic>> _solicitudesDecoracion = [];
+  List<Map<String, dynamic>> _solicitudesRefrigerio = [];
 
   @override
   void initState() {
@@ -67,6 +74,9 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       final esTitular = cargo['asignado_miembro_id']?.toString() == miembroId;
       final esEncargadaRefrigerio = _normalizar(cargo['nombre']?.toString()) ==
           'encargado de refrigerio';
+      final esDecoracionAmbientacion =
+          _normalizar(cargo['nombre']?.toString()) ==
+          'encargado de decoracion y ambientacion';
       var esApoyoRefrigerio = false;
       if (!esTitular && esEncargadaRefrigerio) {
         final apoyo = await _db.from('organizacion_cargo_apoyos')
@@ -77,7 +87,18 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
             .maybeSingle();
         esApoyoRefrigerio = apoyo != null;
       }
-      if (!esTitular && !esApoyoRefrigerio) {
+      var esApoyoDecoracion = false;
+      if (!esTitular && esDecoracionAmbientacion) {
+        final apoyo = await _db
+            .from('organizacion_cargo_apoyos')
+            .select('id')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('cargo_id', widget.cargoId)
+            .eq('organizacion_miembro_id', miembroId)
+            .maybeSingle();
+        esApoyoDecoracion = apoyo != null;
+      }
+      if (!esTitular && !esApoyoRefrigerio && !esApoyoDecoracion) {
         throw Exception(
           'Esta área solo está disponible para la persona titular asignada.',
         );
@@ -85,7 +106,59 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       var actasPendientes = <Map<String, dynamic>>[];
       var informesEnviados = <Map<String, dynamic>>[];
       var equipoRefrigerio = <Map<String, dynamic>>[];
-      if (esTitular || esApoyoRefrigerio) {
+      var cumpleanosDelMes = <Map<String, dynamic>>[];
+      var solicitudesLogistica = <Map<String, dynamic>>[];
+      var solicitudesFondos = <Map<String, dynamic>>[];
+      var solicitudesDecoracion = <Map<String, dynamic>>[];
+      var solicitudesRefrigerio = <Map<String, dynamic>>[];
+      if (esTitular || esApoyoRefrigerio || esApoyoDecoracion) {
+        final solicitudes = await Future.wait<List<Map<String, dynamic>>>([
+          _cargarSolicitudesOpcionales(
+            () => _db
+                .from('organizacion_logistica_solicitudes')
+                .select(
+                  'id, actividad_nombre, servicios, articulo_traslado, lugar_origen, lugar_destino, fecha_servicio, entregar_a, detalle, estado, respuesta_logistica, creada_en',
+                )
+                .eq('organizacion_id', widget.organizacionId)
+                .eq('cargo_solicitante_id', widget.cargoId)
+                .order('creada_en', ascending: false),
+          ),
+          _cargarSolicitudesOpcionales(
+            () => _db
+                .from('tesoreria_solicitudes_gasto')
+                .select(
+                  'id, actividad_nombre, descripcion, beneficiario, monto, estado, forma_entrega, referencia_entrega, pagada_en, created_at',
+                )
+                .eq('organizacion_id', widget.organizacionId)
+                .eq('cargo_solicitante_id', widget.cargoId)
+                .eq('es_anticipo', true)
+                .order('created_at', ascending: false),
+          ),
+          _cargarSolicitudesOpcionales(
+            () => _db
+                .from('organizacion_decoracion_solicitudes')
+                .select(
+                  'id, actividad_nombre, empieza_en, lugar, apoyo_solicitado, detalle, estado, respuesta, creada_en',
+                )
+                .eq('organizacion_id', widget.organizacionId)
+                .eq('solicitante_cargo_id', widget.cargoId)
+                .order('creada_en', ascending: false),
+          ),
+          _cargarSolicitudesOpcionales(
+            () => _db
+                .from('organizacion_refrigerio_solicitudes')
+                .select(
+                  'id, actividad, empieza_en, lugar, porciones, detalle, estado, respuesta, creada_en',
+                )
+                .eq('organizacion_id', widget.organizacionId)
+                .eq('solicitante_cargo_id', widget.cargoId)
+                .order('creada_en', ascending: false),
+          ),
+        ]);
+        solicitudesLogistica = solicitudes[0];
+        solicitudesFondos = solicitudes[1];
+        solicitudesDecoracion = solicitudes[2];
+        solicitudesRefrigerio = solicitudes[3];
         if (esTitular) {
         final informes = await Future.wait<dynamic>(<Future<dynamic>>[
           _db
@@ -115,16 +188,33 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
           );
           equipoRefrigerio = List<Map<String, dynamic>>.from(equipo as List);
         }
+        if (esTitular && esDecoracionAmbientacion) {
+          final cumpleanos = await _db.rpc(
+            'coral_decoracion_cumpleanos_mes',
+            params: {
+              'p_organizacion_id': widget.organizacionId,
+              'p_mes': DateTime.now().month,
+            },
+          );
+          cumpleanosDelMes = List<Map<String, dynamic>>.from(cumpleanos as List);
+        }
       }
       if (!mounted) return;
       setState(() {
         _cargo = Map<String, dynamic>.from(cargo);
         _esTitular = esTitular;
         _esEncargadaRefrigerio = esEncargadaRefrigerio;
+        _esDecoracionAmbientacion = esDecoracionAmbientacion;
+        _esEquipoDecoracion = esTitular || esApoyoDecoracion;
         _puedeAdministrarEquipoRefrigerio = esTitular && esEncargadaRefrigerio;
         _equipoRefrigerio = equipoRefrigerio;
+        _cumpleanosDelMes = cumpleanosDelMes;
         _actasPendientes = actasPendientes;
         _informesEnviados = informesEnviados;
+        _solicitudesLogistica = solicitudesLogistica;
+        _solicitudesFondos = solicitudesFondos;
+        _solicitudesDecoracion = solicitudesDecoracion;
+        _solicitudesRefrigerio = solicitudesRefrigerio;
         _cargando = false;
       });
     } catch (e) {
@@ -136,10 +226,99 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _cargarSolicitudesOpcionales(
+    dynamic Function() consulta,
+  ) async {
+    try {
+      final filas = await consulta();
+      return List<Map<String, dynamic>>.from(filas as List);
+    } catch (_) {
+      return [];
+    }
+  }
+
   String _fecha(Object? value) {
     final fecha = DateTime.tryParse(value?.toString() ?? '');
     if (fecha == null) return 'Sin fecha';
     return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year}';
+  }
+
+  String _fechaHora(Object? value) {
+    final fecha = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (fecha == null) return 'Sin fecha';
+    return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${fecha.hour.toString().padLeft(2, '0')}:${fecha.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _estadoSolicitudLogistica(Object? value) => switch (value?.toString()) {
+        'aceptada' => 'Aceptada',
+        'no_disponible' => 'No disponible',
+        'completada' => 'Completada',
+        'cancelada' => 'Cancelada',
+        _ => 'Pendiente',
+      };
+
+  String _estadoSolicitudFondos(Object? value) => switch (value?.toString()) {
+        'aprobado' => 'Aprobada · esperando entrega',
+        'pagado' => 'Fondos entregados',
+        'rechazado' => 'Rechazada',
+        _ => 'Pendiente de Tesorería',
+      };
+
+  String _estadoSolicitudRefrigerio(Object? value) => switch (value?.toString()) {
+        'aceptada' => 'Aceptada por Refrigerio',
+        'rechazada' => 'No se pudo atender',
+        'completada' => 'Servicio completado',
+        'cancelada' => 'Cancelada',
+        _ => 'Pendiente de respuesta',
+      };
+
+  String _estadoSolicitudDecoracion(Object? value) => switch (value?.toString()) {
+        'aceptada' => 'Aceptada por Decoración',
+        'rechazada' => 'No se pudo atender',
+        'completada' => 'Apoyo completado',
+        _ => 'Pendiente de respuesta',
+      };
+
+  Widget _tarjetaSolicitudEnviada({
+    required String destinatario,
+    required String actividad,
+    required String estado,
+    required String fecha,
+    required List<String> detalles,
+  }) =>
+      Card(
+        child: ExpansionTile(
+          leading: const Icon(Icons.outbox_outlined),
+          title: Text(actividad),
+          subtitle: Text('$destinatario · $estado · $fecha'),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: detalles
+              .map(
+                (detalle) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(detalle),
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      );
+
+  String _serviciosSolicitudLogistica(Object? value) =>
+      (value as List? ?? const []).map((servicio) => switch (servicio.toString()) {
+            'transporte' => 'Traslado',
+            'materiales' => 'Materiales',
+            'iluminacion' => 'Iluminación',
+            _ => servicio.toString(),
+          }).join(', ');
+
+  Future<void> _abrirSolicitudLogistica() async {
+    final enviada = await context.push<bool>(
+      '/organizacion/${widget.organizacionId}/logistica-solicitud/${widget.cargoId}',
+    );
+    if (enviada == true && mounted) await _cargar();
   }
 
   String _normalizar(String? texto) => (texto ?? '')
@@ -150,6 +329,24 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       .replaceAll('ó', 'o')
       .replaceAll('ú', 'u')
       .trim();
+
+  String _mesActualTexto() {
+    const meses = [
+        'enero',
+        'febrero',
+        'marzo',
+        'abril',
+        'mayo',
+        'junio',
+        'julio',
+        'agosto',
+        'septiembre',
+        'octubre',
+        'noviembre',
+        'diciembre',
+      ];
+    return meses[DateTime.now().month - 1];
+  }
 
   Future<void> _agregarColaboradorRefrigerio() async {
     if (!_esEncargadaRefrigerio || _guardandoEquipoRefrigerio) return;
@@ -465,7 +662,10 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
     final esLiderMusicos = _esLiderMusicos(nombre);
     return Scaffold(
       appBar: AppBar(title: Text(nombre)),
-      body: ListView(
+      body: RefreshIndicator(
+        onRefresh: _cargar,
+        child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(20),
         children: [
           Card(
@@ -536,15 +736,106 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
               ),
             ),
           ],
-          if (_esTitular && !_esEncargadaRefrigerio)
+          if (_esTitular && _esDecoracionAmbientacion)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.cake_outlined),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Cumpleañeros de ${_mesActualTexto()}',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_cumpleanosDelMes.isEmpty)
+                      const Text(
+                        'No hay cumpleaños registrados para este mes.',
+                      )
+                    else
+                      ..._cumpleanosDelMes.map((cumpleanero) {
+                        final dia = (cumpleanero['dia'] as num?)?.toInt();
+                        final nombre =
+                            cumpleanero['nombre']?.toString().trim() ?? '';
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          leading: const Icon(Icons.person_outline),
+                          title: Text(
+                            nombre.isEmpty ? 'Miembro de la organización' : nombre,
+                          ),
+                          subtitle: Text(
+                            dia == null
+                                ? 'Fecha no disponible'
+                                : 'Día ${dia.toString().padLeft(2, '0')} de ${_mesActualTexto()}',
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              ),
+            ),
+          if (_esEquipoDecoracion && _esDecoracionAmbientacion)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.inbox_outlined),
+                title: const Text('Solicitudes de otras áreas'),
+                subtitle: const Text(
+                  'Revisar y responder pedidos de apoyo para actividades.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/decoracion-solicitudes?cargo=${widget.cargoId}',
+                ),
+              ),
+            ),
+          if (_esTitular && !_esEncargadaRefrigerio && !_esDecoracionAmbientacion)
             Card(
               child: ListTile(
                 leading: const Icon(Icons.restaurant_outlined),
-                title: const Text('Solicitar servicio de Refrigerio'),
-                subtitle: const Text('Pedir apoyo para una actividad de esta área.'),
+                title: const Text('Solicitudes de Refrigerio'),
+                subtitle: const Text(
+                  'Pedir apoyo y consultar las solicitudes de esta área.',
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push(
                   '/organizacion/${widget.organizacionId}/refrigerio-solicitudes?cargo=${widget.cargoId}',
+                ),
+              ),
+            ),
+          if (_esTitular && !_esDecoracionAmbientacion)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.design_services_outlined),
+                title: const Text('Solicitar apoyo de Decoración'),
+                subtitle: const Text(
+                  'Pedir ambientación para una actividad de esta cartera.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/decoracion-solicitudes?cargo=${widget.cargoId}',
+                ),
+              ),
+            ),
+          if (_esTitular)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Solicitar fondos a Tesorería'),
+                subtitle: const Text(
+                  'Solicitar fondos a Tesorería, registrar gastos y devolver el sobrante.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/cartera/${widget.cargoId}/anticipos',
                 ),
               ),
             ),
@@ -557,11 +848,91 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
                   'Pedir transporte, materiales o iluminación para una actividad de esta cartera.',
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push(
-                  '/organizacion/${widget.organizacionId}/calendario?cargo=${widget.cargoId}',
-                ),
+                onTap: _abrirSolicitudLogistica,
               ),
             ),
+          if (_esTitular) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Solicitudes enviadas',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (_solicitudesLogistica.isEmpty &&
+                _solicitudesFondos.isEmpty &&
+                _solicitudesDecoracion.isEmpty &&
+                _solicitudesRefrigerio.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('Todavía no has enviado solicitudes desde esta cartera.'),
+                ),
+              ),
+            ..._solicitudesLogistica.map((solicitud) {
+              final servicios = _serviciosSolicitudLogistica(solicitud['servicios']);
+              return _tarjetaSolicitudEnviada(
+                destinatario: 'Logística',
+                actividad: solicitud['actividad_nombre']?.toString() ??
+                    'Solicitud logística',
+                estado: '${_estadoSolicitudLogistica(solicitud['estado'])} · $servicios',
+                fecha: _fechaHora(solicitud['fecha_servicio'] ?? solicitud['creada_en']),
+                detalles: [
+                  if (solicitud['articulo_traslado']?.toString().trim().isNotEmpty == true)
+                    'Qué se traslada: ${solicitud['articulo_traslado']}',
+                  if (solicitud['lugar_origen']?.toString().trim().isNotEmpty == true)
+                    'Lugar de inicio: ${solicitud['lugar_origen']}',
+                  if (solicitud['lugar_destino']?.toString().trim().isNotEmpty == true)
+                    'Lugar de destino: ${solicitud['lugar_destino']}',
+                  if (solicitud['entregar_a']?.toString().trim().isNotEmpty == true)
+                    'Entregar a: ${solicitud['entregar_a']}',
+                  if (solicitud['detalle']?.toString().trim().isNotEmpty == true)
+                    'Nota enviada: ${solicitud['detalle']}',
+                  'Respuesta de Logística: ${solicitud['respuesta_logistica']?.toString().trim().isNotEmpty == true ? solicitud['respuesta_logistica'] : 'Aún no respondieron.'}',
+                ],
+              );
+            }),
+            ..._solicitudesFondos.map((solicitud) => _tarjetaSolicitudEnviada(
+                  destinatario: 'Tesorería',
+                  actividad: solicitud['actividad_nombre']?.toString() ?? 'Solicitud de fondos',
+                  estado: _estadoSolicitudFondos(solicitud['estado']),
+                  fecha: _fechaHora(solicitud['created_at']),
+                  detalles: [
+                    'Monto solicitado: Bs ${(solicitud['monto'] as num?)?.toStringAsFixed(2) ?? '0.00'}',
+                    'Responsable: ${solicitud['beneficiario']?.toString() ?? '—'}',
+                    if (solicitud['estado'] == 'pagado')
+                      'Entregado por ${solicitud['forma_entrega'] == 'qr' ? 'QR' : 'efectivo'} · ${_fechaHora(solicitud['pagada_en'])}',
+                    if (solicitud['referencia_entrega']?.toString().trim().isNotEmpty == true)
+                      'Referencia de entrega: ${solicitud['referencia_entrega']}',
+                    'Motivo: ${solicitud['descripcion']?.toString() ?? ''}',
+                  ],
+                )),
+            ..._solicitudesDecoracion.map((solicitud) => _tarjetaSolicitudEnviada(
+                  destinatario: 'Decoración y ambientación',
+                  actividad: solicitud['actividad_nombre']?.toString() ?? 'Solicitud de Decoración',
+                  estado: _estadoSolicitudDecoracion(solicitud['estado']),
+                  fecha: _fechaHora(solicitud['empieza_en']),
+                  detalles: [
+                    'Lugar: ${solicitud['lugar']?.toString() ?? ''}',
+                    'Apoyo solicitado: ${solicitud['apoyo_solicitado']?.toString() ?? ''}',
+                    if (solicitud['detalle']?.toString().trim().isNotEmpty == true)
+                      'Detalles: ${solicitud['detalle']}',
+                    'Respuesta: ${solicitud['respuesta']?.toString().trim().isNotEmpty == true ? solicitud['respuesta'] : 'Aún no respondieron.'}',
+                  ],
+                )),
+            ..._solicitudesRefrigerio.map((solicitud) => _tarjetaSolicitudEnviada(
+                  destinatario: 'Refrigerio',
+                  actividad: solicitud['actividad']?.toString() ?? 'Solicitud de Refrigerio',
+                  estado: _estadoSolicitudRefrigerio(solicitud['estado']),
+                  fecha: _fechaHora(solicitud['empieza_en']),
+                  detalles: [
+                    'Porciones aproximadas: ${solicitud['porciones']}',
+                    if (solicitud['lugar']?.toString().trim().isNotEmpty == true)
+                      'Lugar: ${solicitud['lugar']}',
+                    if (solicitud['detalle']?.toString().trim().isNotEmpty == true)
+                      'Necesidades: ${solicitud['detalle']}',
+                    'Respuesta: ${solicitud['respuesta']?.toString().trim().isNotEmpty == true ? solicitud['respuesta'] : 'Aún no respondieron.'}',
+                  ],
+                )),
+          ],
           const SizedBox(height: 12),
           if (esLiderMusicos)
             Card(
@@ -782,6 +1153,7 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
           ),
           const SizedBox(height: 10),
         ],
+        ),
       ),
     );
   }
@@ -810,7 +1182,8 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
 
   bool _esTerceraDirectoraCoral(String nombre) {
     final normalizado = _normalizarCargo(nombre);
-    return normalizado.contains('3ra directora del coral') ||
+    return normalizado.contains('3era directora del coral') ||
+        normalizado.contains('3ra directora del coral') ||
         normalizado.contains('3er directora del coral') ||
         normalizado.contains('tercera directora del coral') ||
         normalizado.contains('tercer directora del coral');
