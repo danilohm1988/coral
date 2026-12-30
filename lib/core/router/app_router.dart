@@ -139,8 +139,11 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: '/organizacion/:id/cultos-familiares',
-      builder: (context, state) =>
-          CultosFamiliaresScreen(organizacionId: state.pathParameters['id']!),
+      builder: (context, state) => CultosFamiliaresScreen(
+        organizacionId: state.pathParameters['id']!,
+        modoEncargado:
+            state.uri.queryParameters['modo'] == 'encargado',
+      ),
     ),
     GoRoute(
       path: '/organizacion/:id/refrigerio-solicitudes',

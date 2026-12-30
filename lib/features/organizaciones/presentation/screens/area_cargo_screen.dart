@@ -24,6 +24,7 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
   bool _esTitular = false;
   bool _esEncargadaRefrigerio = false;
   bool _esDecoracionAmbientacion = false;
+  bool _esEncargadoCultosFamiliares = false;
   bool _esEquipoDecoracion = false;
   bool _puedeAdministrarEquipoRefrigerio = false;
   String? _error;
@@ -77,6 +78,9 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       final esDecoracionAmbientacion =
           _normalizar(cargo['nombre']?.toString()) ==
           'encargado de decoracion y ambientacion';
+      final esEncargadoCultosFamiliares =
+          _normalizar(cargo['nombre']?.toString()) ==
+          'encargado de cultos familiares';
       var esApoyoRefrigerio = false;
       if (!esTitular && esEncargadaRefrigerio) {
         final apoyo = await _db.from('organizacion_cargo_apoyos')
@@ -166,6 +170,10 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
               .select('id, titulo, fecha_reunion, fecha_consenso')
               .eq('organizacion_id', widget.organizacionId)
               .eq('estado', 'borrador')
+              .gte(
+                'fecha_reunion',
+                DateTime.now().toIso8601String().substring(0, 10),
+              )
               .order('fecha_reunion'),
           _db
               .from('organizacion_acta_informes_cargos')
@@ -205,6 +213,7 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
         _esTitular = esTitular;
         _esEncargadaRefrigerio = esEncargadaRefrigerio;
         _esDecoracionAmbientacion = esDecoracionAmbientacion;
+        _esEncargadoCultosFamiliares = esEncargadoCultosFamiliares;
         _esEquipoDecoracion = esTitular || esApoyoDecoracion;
         _puedeAdministrarEquipoRefrigerio = esTitular && esEncargadaRefrigerio;
         _equipoRefrigerio = equipoRefrigerio;
@@ -849,6 +858,20 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _abrirSolicitudLogistica,
+              ),
+            ),
+          if (_esTitular && _esEncargadoCultosFamiliares)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.home_work_outlined),
+                title: const Text('Programar culto familiar'),
+                subtitle: const Text(
+                  'Revisar solicitudes y preparar el cronograma del culto.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/cultos-familiares?modo=encargado',
+                ),
               ),
             ),
           if (_esTitular) ...[

@@ -419,7 +419,7 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
             Card(
               child: ListTile(
                 leading: const Icon(Icons.home_work_outlined),
-                title: const Text('Cultos familiares'),
+                title: const Text('Solicitar culto familiar'),
                 subtitle: const Text(
                   'Solicita un culto familiar o consulta los que están programados.',
                 ),

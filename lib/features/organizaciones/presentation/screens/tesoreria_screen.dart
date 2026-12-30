@@ -2050,6 +2050,10 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
             .select('id, titulo, fecha_reunion')
             .eq('organizacion_id', widget.organizacionId)
             .eq('estado', 'borrador')
+            .gte(
+              'fecha_reunion',
+              DateTime.now().toIso8601String().substring(0, 10),
+            )
             .order('fecha_reunion', ascending: false),
       );
     } catch (e) {

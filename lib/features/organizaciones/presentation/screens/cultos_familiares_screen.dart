@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class CultosFamiliaresScreen extends StatefulWidget {
-  const CultosFamiliaresScreen({super.key, required this.organizacionId});
+  const CultosFamiliaresScreen({
+    super.key,
+    required this.organizacionId,
+    this.modoEncargado = false,
+  });
 
   final String organizacionId;
+  final bool modoEncargado;
 
   @override
   State<CultosFamiliaresScreen> createState() => _CultosFamiliaresScreenState();
@@ -60,14 +66,14 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         _db
             .from('cultos_familiares_solicitudes')
             .select(
-              'id, solicitante_miembro_id, mensaje, estado, creada_en, evento_id',
+              'id, solicitante_miembro_id, mensaje, fecha_solicitada, lugar, maps_url, lineas_micro, estado, creada_en, evento_id',
             )
             .eq('organizacion_id', widget.organizacionId)
             .order('creada_en', ascending: false),
         _db
             .from('cultos_familiares_eventos')
             .select(
-              'id, titulo, empieza_en, anfitrion_miembro_id, predicador_miembro_id, predicador_externo, lugar, lineas_micro, encargado_miembro_id, estado, calendario_id',
+              'id, titulo, empieza_en, reprogramaciones, anfitrion_miembro_id, predicador_miembro_id, predicador_externo, lugar, maps_url, lineas_micro, encargado_miembro_id, estado, calendario_id',
             )
             .eq('organizacion_id', widget.organizacionId)
             .order('empieza_en'),
@@ -308,53 +314,306 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${fecha.hour.toString().padLeft(2, '0')}:${fecha.minute.toString().padLeft(2, '0')}';
   }
 
+  String _fechaSolicitud(Object? valor) {
+    final texto = valor?.toString() ?? '';
+    final partes = texto.split('-');
+    if (partes.length == 3 && partes[0].length == 4) {
+      return '${partes[2]}/${partes[1]}/${partes[0]}';
+    }
+    return texto.isEmpty ? 'pendiente' : texto;
+  }
+
   void _mensaje(String texto) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 
+  Future<void> _abrirGoogleMaps(String ubicacion, [String? enlace]) async {
+    final link = enlace?.trim() ?? '';
+    final uri = link.isNotEmpty
+        ? Uri.tryParse(link)
+        : Uri.https('www.google.com', '/maps/search/', {
+            'api': '1',
+            'query': ubicacion,
+          });
+    final host = uri?.host.toLowerCase() ?? '';
+    final esMaps = host == 'maps.app.goo.gl' ||
+        host == 'google.com' ||
+        host.endsWith('.google.com');
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !esMaps ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      _mensaje('No se pudo abrir Google Maps. Revisa la dirección o el enlace.');
+    }
+  }
+
+  String _resumenSolicitud(Map<String, dynamic> solicitud) {
+    final partes = <String>[
+      'Fecha propuesta: ${_fechaSolicitud(solicitud['fecha_solicitada'])}',
+      'Lugar: ${solicitud['lugar']?.toString().trim().isNotEmpty == true ? solicitud['lugar'] : 'sin dirección'}',
+      if (solicitud['lineas_micro']?.toString().trim().isNotEmpty == true)
+        'Micros: ${solicitud['lineas_micro']}',
+      if (solicitud['mensaje']?.toString().trim().isNotEmpty == true)
+        'Nota: ${solicitud['mensaje']}',
+    ];
+    return partes.join(' · ');
+  }
+
+  bool _fechaOcupada(DateTime fecha, {String? excluirEventoId}) {
+    final dia = DateUtils.dateOnly(fecha);
+    return _eventos.any((evento) {
+      if (evento['estado'] != 'programado' ||
+          evento['id']?.toString() == excluirEventoId) {
+        return false;
+      }
+      final inicio = DateTime.tryParse(evento['empieza_en']?.toString() ?? '')
+          ?.toLocal();
+      return inicio != null && DateUtils.isSameDay(inicio, dia);
+    });
+  }
+
+  DateTime? _primeraFechaDisponible(
+    DateTime desde, {
+    String? excluirEventoId,
+  }) {
+    var dia = DateUtils.dateOnly(desde);
+    for (var intento = 0; intento < 3650; intento++) {
+      if (!_fechaOcupada(dia, excluirEventoId: excluirEventoId)) return dia;
+      dia = dia.add(const Duration(days: 1));
+    }
+    return null;
+  }
+
+  Future<void> _reprogramarCulto(Map<String, dynamic> evento) async {
+    if (_guardando || _miembroId == null) return;
+    if (evento['estado'] != 'programado') {
+      _mensaje('Solo se puede reprogramar un culto que sigue programado.');
+      return;
+    }
+    final reprogramaciones =
+        (evento['reprogramaciones'] as num?)?.toInt() ?? 0;
+    if (reprogramaciones >= 1) {
+      _mensaje('Este culto ya fue reprogramado una vez. Coordina otro anfitrión.');
+      return;
+    }
+    final fechaActual =
+        DateTime.tryParse(evento['empieza_en']?.toString() ?? '')?.toLocal() ??
+        DateTime.now().add(const Duration(days: 7));
+    if (DateTime.now().isAfter(
+      fechaActual.subtract(const Duration(days: 7)),
+    )) {
+      _mensaje(
+        'El plazo para reprogramar cerró. Coordina otro anfitrión para el culto.',
+      );
+      return;
+    }
+    final fechaMinima = DateUtils.dateOnly(
+      DateTime.now().add(const Duration(days: 7)),
+    );
+    final fechaInicial =
+        !DateUtils.dateOnly(fechaActual).isBefore(fechaMinima) &&
+            !_fechaOcupada(fechaActual, excluirEventoId: evento['id'].toString())
+        ? DateUtils.dateOnly(fechaActual)
+        : _primeraFechaDisponible(
+            fechaMinima,
+            excluirEventoId: evento['id'].toString(),
+          );
+    if (fechaInicial == null) {
+      _mensaje('No se encontraron fechas disponibles para reprogramar.');
+      return;
+    }
+    final fecha = await showDatePicker(
+      context: context,
+      initialDate: fechaInicial,
+      firstDate: fechaMinima,
+      lastDate: DateTime(2100),
+      helpText: 'Selecciona una fecha disponible',
+      selectableDayPredicate: (dia) => !_fechaOcupada(
+        dia,
+        excluirEventoId: evento['id'].toString(),
+      ),
+    );
+    if (fecha == null || !mounted) return;
+    final hora = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(fechaActual),
+    );
+    if (hora == null || !mounted) return;
+    final nuevaFecha = DateTime(
+      fecha.year,
+      fecha.month,
+      fecha.day,
+      hora.hour,
+      hora.minute,
+    );
+    if (nuevaFecha.isBefore(DateTime.now().add(const Duration(days: 7)))) {
+      _mensaje('La nueva fecha también debe quedar al menos una semana adelante.');
+      return;
+    }
+    setState(() => _guardando = true);
+    try {
+      await _db
+          .from('cultos_familiares_eventos')
+          .update({'empieza_en': nuevaFecha.toUtc().toIso8601String()})
+          .eq('id', evento['id'].toString());
+      await _cargar();
+      _mensaje(
+        'Culto reprogramado. Se avisó al anfitrión y a las áreas involucradas.',
+      );
+    } catch (e) {
+      _mensaje('No se pudo reprogramar el culto: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
   Future<void> _solicitarCulto() async {
     if (_miembroId == null || _guardando) return;
+    final ubicacion = TextEditingController();
+    final enlaceMapa = TextEditingController();
+    final lineas = TextEditingController();
     final mensaje = TextEditingController();
+    var fechaSolicitada = DateTime.now().add(const Duration(days: 7));
     final enviar = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Solicitar un culto familiar'),
-        content: TextField(
-          controller: mensaje,
-          minLines: 2,
-          maxLines: 5,
-          maxLength: 2000,
-          decoration: const InputDecoration(
-            labelText: 'Mensaje para la persona encargada (opcional)',
-            hintText:
-                'Cuéntale al encargado cualquier detalle que quieras compartir.',
-            alignLabelWithHint: true,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refrescar) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 18,
           ),
+          title: const Text('Solicitar culto familiar'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.person_outline),
+                    title: Text(_nombreMiembro(_miembroId)),
+                    subtitle: Text(
+                      _db.auth.currentUser?.email ??
+                          'Correo de la cuenta no disponible',
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event_outlined),
+                    title: const Text('Fecha propuesta'),
+                    subtitle: Text(
+                      '${fechaSolicitada.day.toString().padLeft(2, '0')}/${fechaSolicitada.month.toString().padLeft(2, '0')}/${fechaSolicitada.year}',
+                    ),
+                    trailing: const Icon(Icons.edit_calendar_outlined),
+                    onTap: () async {
+                      final elegida = await showDatePicker(
+                        context: context,
+                        initialDate: fechaSolicitada,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime(2100),
+                      );
+                      if (elegida != null && context.mounted) {
+                        refrescar(() => fechaSolicitada = elegida);
+                      }
+                    },
+                  ),
+                  TextField(
+                    controller: ubicacion,
+                    maxLength: 500,
+                    onChanged: (_) => refrescar(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Dirección de la casa',
+                      hintText: 'Zona, calle, número o referencia',
+                      prefixIcon: Icon(Icons.location_on_outlined),
+                    ),
+                  ),
+                  TextField(
+                    controller: enlaceMapa,
+                    keyboardType: TextInputType.url,
+                    decoration: InputDecoration(
+                      labelText: 'Enlace de Google Maps (opcional)',
+                      hintText: 'Pega aquí el enlace compartido de Maps',
+                      prefixIcon: const Icon(Icons.map_outlined),
+                      suffixIcon: IconButton(
+                        tooltip: 'Buscar dirección en Google Maps',
+                        onPressed: () {
+                          final direccion = ubicacion.text.trim();
+                          if (direccion.isEmpty &&
+                              enlaceMapa.text.trim().isEmpty) {
+                            _mensaje('Escribe la dirección para abrir Google Maps.');
+                            return;
+                          }
+                          _abrirGoogleMaps(direccion, enlaceMapa.text);
+                        },
+                        icon: const Icon(Icons.open_in_new),
+                      ),
+                    ),
+                  ),
+                  TextField(
+                    controller: lineas,
+                    maxLength: 1000,
+                    decoration: const InputDecoration(
+                      labelText: 'Líneas de micro que pasan cerca',
+                      prefixIcon: Icon(Icons.directions_bus_outlined),
+                    ),
+                  ),
+                  TextField(
+                    controller: mensaje,
+                    minLines: 2,
+                    maxLines: 5,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                      labelText: 'Nota adicional (opcional)',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: ubicacion.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
+              child: const Text('Enviar solicitud'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Enviar solicitud'),
-          ),
-        ],
       ),
     );
     if (enviar != true || !mounted) {
+      ubicacion.dispose();
+      enlaceMapa.dispose();
+      lineas.dispose();
       mensaje.dispose();
       return;
     }
+    final direccion = ubicacion.text.trim();
+    final mapa = enlaceMapa.text.trim();
+    final micros = lineas.text.trim();
     final texto = mensaje.text.trim();
+    final fecha = fechaSolicitada;
+    ubicacion.dispose();
+    enlaceMapa.dispose();
+    lineas.dispose();
     mensaje.dispose();
     setState(() => _guardando = true);
     try {
       await _db.from('cultos_familiares_solicitudes').insert({
         'organizacion_id': widget.organizacionId,
         'solicitante_miembro_id': _miembroId,
+        'fecha_solicitada':
+            '${fecha.year.toString().padLeft(4, '0')}-${fecha.month.toString().padLeft(2, '0')}-${fecha.day.toString().padLeft(2, '0')}',
+        'lugar': direccion,
+        'maps_url': mapa,
+        'lineas_micro': micros,
         'mensaje': texto,
       });
       await _cargar();
@@ -377,16 +636,30 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       return;
     }
     final titulo = TextEditingController(text: 'Culto familiar');
-    final lugar = TextEditingController();
-    final lineas = TextEditingController();
+    final lugar = TextEditingController(
+      text: solicitud?['lugar']?.toString() ?? '',
+    );
+    final mapa = TextEditingController(
+      text: solicitud?['maps_url']?.toString() ?? '',
+    );
+    final lineas = TextEditingController(
+      text: solicitud?['lineas_micro']?.toString() ?? '',
+    );
     final predicadorExterno = TextEditingController();
-    var anfitrionId = _miembros.isEmpty
+    final solicitanteId = solicitud?['solicitante_miembro_id']?.toString();
+    var anfitrionId = _miembros.any(
+      (m) => m['id'].toString() == solicitanteId,
+    )
+        ? solicitanteId
+        : _miembros.isEmpty
         ? null
         : _miembros.first['id'].toString();
     var encargadoId = _encargadosCulto.first['id'].toString();
     String? predicadorId;
     var usaPredicadorExterno = false;
-    var fecha = DateTime.now().add(const Duration(days: 7));
+    var fecha =
+        DateTime.tryParse(solicitud?['fecha_solicitada']?.toString() ?? '') ??
+        DateTime.now().add(const Duration(days: 7));
     var hora = const TimeOfDay(hour: 18, minute: 0);
     final datos = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -415,17 +688,33 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Inicio del culto'),
                       subtitle: Text(
-                        '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${hora.format(context)}',
+                        '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${hora.format(context)}${_fechaOcupada(fecha) ? ' · Fecha ocupada, elige otra' : ''}',
                       ),
                       trailing: const Icon(Icons.edit_calendar_outlined),
                       onTap: () async {
+                        final fechaMinima = DateUtils.dateOnly(
+                          DateTime.now().subtract(const Duration(days: 1)),
+                        );
+                        final primeraLibre = _primeraFechaDisponible(
+                          fechaMinima,
+                        );
+                        if (primeraLibre == null) {
+                          _mensaje('No se encontraron fechas disponibles.');
+                          return;
+                        }
+                        final fechaInicial =
+                            DateUtils.dateOnly(fecha).isBefore(fechaMinima) ||
+                                _fechaOcupada(fecha)
+                            ? primeraLibre
+                            : DateUtils.dateOnly(fecha);
                         final elegida = await showDatePicker(
                           context: context,
-                          initialDate: fecha,
-                          firstDate: DateTime.now().subtract(
-                            const Duration(days: 1),
-                          ),
+                          initialDate: fechaInicial,
+                          firstDate: fechaMinima,
                           lastDate: DateTime(2100),
+                          helpText: 'Selecciona una fecha disponible',
+                          selectableDayPredicate: (dia) =>
+                              !_fechaOcupada(dia),
                         );
                         if (elegida == null || !context.mounted) return;
                         final horaElegida = await showTimePicker(
@@ -530,6 +819,23 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                       ),
                     ),
                     TextField(
+                      controller: mapa,
+                      keyboardType: TextInputType.url,
+                      onChanged: (_) => refrescar(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Enlace de Google Maps',
+                        prefixIcon: const Icon(Icons.map_outlined),
+                        suffixIcon: IconButton(
+                          tooltip: 'Abrir ubicación',
+                          onPressed: () => _abrirGoogleMaps(
+                            lugar.text.trim(),
+                            mapa.text,
+                          ),
+                          icon: const Icon(Icons.open_in_new),
+                        ),
+                      ),
+                    ),
+                    TextField(
                       controller: lineas,
                       maxLength: 1000,
                       decoration: const InputDecoration(
@@ -546,11 +852,14 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                 child: const Text('Cancelar'),
               ),
               FilledButton.icon(
-                onPressed: anfitrionId == null || titulo.text.trim().length < 3
+                onPressed: anfitrionId == null ||
+                        titulo.text.trim().length < 3 ||
+                        _fechaOcupada(fecha)
                     ? null
                     : () => Navigator.pop(dialogContext, {
                         'titulo': titulo.text.trim(),
                         'lugar': lugar.text.trim(),
+                        'maps_url': mapa.text.trim(),
                         'lineas': lineas.text.trim(),
                         'anfitrion_id': anfitrionId,
                         'encargado_id': encargadoId,
@@ -578,6 +887,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     );
     titulo.dispose();
     lugar.dispose();
+    mapa.dispose();
     lineas.dispose();
     predicadorExterno.dispose();
     if (datos == null || !mounted) return;
@@ -593,6 +903,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
             'predicador_miembro_id': datos['predicador_id'],
             'predicador_externo': datos['predicador_externo'],
             'lugar': datos['lugar'],
+            'maps_url': datos['maps_url'],
             'lineas_micro': datos['lineas'],
             'encargado_miembro_id': datos['encargado_id'],
             'creado_por': _db.auth.currentUser!.id,
@@ -626,7 +937,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     }
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Cultos familiares')),
+        appBar: AppBar(title: const Text('Solicitar culto familiar')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -643,7 +954,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         .toList();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Cultos familiares'),
+        title: const Text('Solicitar culto familiar'),
         actions: [
           IconButton(
             tooltip: 'Actualizar',
@@ -657,25 +968,24 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (!_esTitular)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.home_work_outlined),
-                  title: const Text('Quiero un culto familiar'),
-                  subtitle: const Text(
-                    'Envía una solicitud a la persona encargada de organizar los cultos familiares.',
-                  ),
-                  trailing: _guardando
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.chevron_right),
-                  onTap: _guardando ? null : _solicitarCulto,
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.home_work_outlined),
+                title: const Text('Quiero un culto familiar'),
+                subtitle: const Text(
+                  'Envía la fecha, dirección y referencias de transporte a la persona encargada.',
                 ),
+                trailing: _guardando
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.chevron_right),
+                onTap: _guardando ? null : _solicitarCulto,
               ),
-            if (!_esTitular && misSolicitudes.isNotEmpty) ...[
+            ),
+            if (misSolicitudes.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
                 'Mis solicitudes',
@@ -686,17 +996,13 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                   child: ListTile(
                     leading: const Icon(Icons.mark_email_read_outlined),
                     title: Text(_estadoSolicitud(s['estado']?.toString())),
-                    subtitle: Text(
-                      s['mensaje']?.toString().trim().isEmpty == true
-                          ? 'Sin mensaje adicional.'
-                          : s['mensaje'].toString(),
-                    ),
+                    subtitle: Text(_resumenSolicitud(s)),
                     trailing: Text(_fechaHora(s['creada_en'])),
                   ),
                 ),
               ),
             ],
-            if (_esTitular) ...[
+            if (_esTitular && widget.modoEncargado) ...[
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -711,24 +1017,39 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                       if (pendientes.isEmpty)
                         const Text('No hay solicitudes pendientes.'),
                       ...pendientes.map(
-                        (s) => ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.home_work_outlined),
-                          title: Text(
-                            _nombreMiembro(s['solicitante_miembro_id']),
-                          ),
-                          subtitle: Text(
-                            s['mensaje']?.toString().trim().isEmpty == true
-                                ? 'Sin mensaje adicional.'
-                                : s['mensaje'].toString(),
-                          ),
-                          trailing: IconButton(
-                            tooltip: 'Programar culto',
-                            icon: const Icon(Icons.event_available_outlined),
-                            onPressed: _guardando
-                                ? null
-                                : () => _programarCulto(s),
-                          ),
+                        (s) => Column(
+                          children: [
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.home_work_outlined),
+                              title: Text(
+                                _nombreMiembro(s['solicitante_miembro_id']),
+                              ),
+                              subtitle: Text(_resumenSolicitud(s)),
+                              trailing: IconButton(
+                                tooltip: 'Ver ubicación en Google Maps',
+                                icon: const Icon(Icons.map_outlined),
+                                onPressed: _guardando
+                                    ? null
+                                    : () => _abrirGoogleMaps(
+                                        s['lugar']?.toString() ?? '',
+                                        s['maps_url']?.toString(),
+                                      ),
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                onPressed: _guardando
+                                    ? null
+                                    : () => _programarCulto(s),
+                                icon: const Icon(
+                                  Icons.event_available_outlined,
+                                ),
+                                label: const Text('Programar culto familiar'),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -768,6 +1089,54 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                       'Anfitrión',
                       _nombreMiembro(evento['anfitrion_miembro_id']),
                     ),
+                    if (evento['maps_url']?.toString().trim().isNotEmpty ==
+                            true ||
+                        evento['lugar']?.toString().trim().isNotEmpty == true)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _abrirGoogleMaps(
+                            evento['lugar']?.toString() ?? '',
+                            evento['maps_url']?.toString(),
+                          ),
+                          icon: const Icon(Icons.map_outlined),
+                          label: const Text('Abrir ubicación en Google Maps'),
+                        ),
+                      ),
+                    if (evento['estado'] == 'programado' &&
+                        (_esTitular ||
+                            evento['anfitrion_miembro_id']?.toString() ==
+                                _miembroId)) ...[
+                      if (((evento['reprogramaciones'] as num?)?.toInt() ??
+                                  0) <
+                              1 &&
+                          !DateTime.now().isAfter(
+                            (DateTime.tryParse(
+                                      evento['empieza_en']?.toString() ?? '',
+                                    )?.toLocal() ??
+                                    DateTime.now())
+                                .subtract(const Duration(days: 7)),
+                          ))
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: _guardando
+                                ? null
+                                : () => _reprogramarCulto(evento),
+                            icon: const Icon(Icons.edit_calendar_outlined),
+                            label: const Text('Reprogramar fecha'),
+                          ),
+                        )
+                      else
+                        _detalle(
+                          'Reprogramación',
+                          ((evento['reprogramaciones'] as num?)?.toInt() ??
+                                      0) >=
+                                  1
+                              ? 'Ya se utilizó la única reprogramación permitida. Coordina otro anfitrión.'
+                              : 'El plazo cerró una semana antes del culto. Coordina otro anfitrión.',
+                        ),
+                    ],
                     _detalle(
                       'Encargado de este culto',
                       _nombreMiembro(evento['encargado_miembro_id']),
