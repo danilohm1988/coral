@@ -9,10 +9,14 @@ class CultosFamiliaresScreen extends StatefulWidget {
     super.key,
     required this.organizacionId,
     this.modoEncargado = false,
+    this.modoAireLibre = false,
+    this.eventoIdInicial,
   });
 
   final String organizacionId;
   final bool modoEncargado;
+  final bool modoAireLibre;
+  final String? eventoIdInicial;
 
   @override
   State<CultosFamiliaresScreen> createState() => _CultosFamiliaresScreenState();
@@ -31,6 +35,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
   List<Map<String, dynamic>> _eventos = [];
   List<Map<String, dynamic>> _comisiones = [];
   List<Map<String, dynamic>> _programa = [];
+  List<Map<String, dynamic>> _equiposAireLibre = [];
   Set<String> _misCargoIds = {};
   Map<String, Map<String, dynamic>> _menuPorEvento = {};
   Map<String, Map<String, dynamic>> _gastoPorEvento = {};
@@ -55,7 +60,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
             .eq('estado', 'activo')
             .maybeSingle(),
         _db.rpc(
-          'coral_es_titular_cultos_familiares',
+          widget.modoAireLibre
+              ? 'coral_es_titular_evangelismo'
+              : 'coral_es_titular_cultos_familiares',
           params: {'p_organizacion_id': widget.organizacionId},
         ),
         _db
@@ -73,7 +80,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         _db
             .from('cultos_familiares_eventos')
             .select(
-              'id, titulo, empieza_en, reprogramaciones, anfitrion_miembro_id, predicador_miembro_id, predicador_externo, lugar, maps_url, lineas_micro, encargado_miembro_id, estado, calendario_id',
+              'id, titulo, tipo_evento, empieza_en, reprogramaciones, anfitrion_miembro_id, predicador_miembro_id, predicador_externo, lugar, maps_url, lineas_micro, encargado_miembro_id, estado, calendario_id',
             )
             .eq('organizacion_id', widget.organizacionId)
             .order('empieza_en'),
@@ -104,6 +111,14 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         throw Exception('No tienes una membresía activa en esta organización.');
       }
       final miembros = List<Map<String, dynamic>>.from(resultados[2] as List);
+      final equiposAireLibre = widget.modoAireLibre
+          ? List<Map<String, dynamic>>.from(
+              await _db
+                  .from('cultos_aire_libre_equipos')
+                  .select('evento_id, grupo, sector, miembro_id, es_lider')
+                  .eq('organizacion_id', widget.organizacionId),
+            )
+          : <Map<String, dynamic>>[];
       final usuarios = miembros
           .map((m) => m['usuario_id'].toString())
           .toSet()
@@ -162,36 +177,49 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       }
       var encargadosCulto = <Map<String, dynamic>>[];
       if (resultados[1] == true) {
-        final cargo = await _db
-            .from('organizacion_cargos_directiva')
-            .select('id, asignado_miembro_id')
-            .eq('organizacion_id', widget.organizacionId)
-            .ilike('nombre', 'encargado de cultos familiares')
-            .maybeSingle();
-        final apoyoRows = cargo == null
-            ? <Map<String, dynamic>>[]
-            : List<Map<String, dynamic>>.from(
-                await _db
-                    .from('organizacion_cargo_apoyos')
-                    .select('organizacion_miembro_id, asignacion_origen')
-                    .eq('organizacion_id', widget.organizacionId)
-                    .eq('cargo_id', cargo['id'])
-                    .eq('asignacion_origen', 'manual'),
-              );
-        final ids = <String>{
-          if (cargo?['asignado_miembro_id'] != null)
-            cargo!['asignado_miembro_id'].toString(),
-          ...apoyoRows.map((row) => row['organizacion_miembro_id'].toString()),
-        };
-        encargadosCulto = miembros
-            .where((m) => ids.contains(m['id'].toString()))
-            .map(
-              (m) => {
-                'id': m['id'].toString(),
-                'nombre': nombres[m['id'].toString()] ?? 'Miembro',
-              },
-            )
-            .toList();
+        if (widget.modoAireLibre) {
+          encargadosCulto = [
+            {
+              'id': membresia['id'].toString(),
+              'nombre':
+                  nombres[membresia['id'].toString()] ??
+                  'Encargado de Evangelismo',
+            },
+          ];
+        } else {
+          final cargo = await _db
+              .from('organizacion_cargos_directiva')
+              .select('id, asignado_miembro_id')
+              .eq('organizacion_id', widget.organizacionId)
+              .ilike('nombre', 'encargado de cultos familiares')
+              .maybeSingle();
+          final apoyoRows = cargo == null
+              ? <Map<String, dynamic>>[]
+              : List<Map<String, dynamic>>.from(
+                  await _db
+                      .from('organizacion_cargo_apoyos')
+                      .select('organizacion_miembro_id, asignacion_origen')
+                      .eq('organizacion_id', widget.organizacionId)
+                      .eq('cargo_id', cargo['id'])
+                      .eq('asignacion_origen', 'manual'),
+                );
+          final ids = <String>{
+            if (cargo?['asignado_miembro_id'] != null)
+              cargo!['asignado_miembro_id'].toString(),
+            ...apoyoRows.map(
+              (row) => row['organizacion_miembro_id'].toString(),
+            ),
+          };
+          encargadosCulto = miembros
+              .where((m) => ids.contains(m['id'].toString()))
+              .map(
+                (m) => {
+                  'id': m['id'].toString(),
+                  'nombre': nombres[m['id'].toString()] ?? 'Miembro',
+                },
+              )
+              .toList();
+        }
       }
       final cargosPropios =
           List<Map<String, dynamic>>.from(resultados[7] as List)
@@ -284,6 +312,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         _eventos = List<Map<String, dynamic>>.from(resultados[4] as List);
         _comisiones = List<Map<String, dynamic>>.from(resultados[5] as List);
         _programa = List<Map<String, dynamic>>.from(resultados[6] as List);
+        _equiposAireLibre = equiposAireLibre;
         _misCargoIds = cargosPropios;
         _menuPorEvento = menuPorEvento;
         _gastoPorEvento = gastoPorEvento;
@@ -337,14 +366,17 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
             'query': ubicacion,
           });
     final host = uri?.host.toLowerCase() ?? '';
-    final esMaps = host == 'maps.app.goo.gl' ||
+    final esMaps =
+        host == 'maps.app.goo.gl' ||
         host == 'google.com' ||
         host.endsWith('.google.com');
     if (uri == null ||
         uri.scheme != 'https' ||
         !esMaps ||
         !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      _mensaje('No se pudo abrir Google Maps. Revisa la dirección o el enlace.');
+      _mensaje(
+        'No se pudo abrir Google Maps. Revisa la dirección o el enlace.',
+      );
     }
   }
 
@@ -367,16 +399,14 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
           evento['id']?.toString() == excluirEventoId) {
         return false;
       }
-      final inicio = DateTime.tryParse(evento['empieza_en']?.toString() ?? '')
-          ?.toLocal();
+      final inicio = DateTime.tryParse(
+        evento['empieza_en']?.toString() ?? '',
+      )?.toLocal();
       return inicio != null && DateUtils.isSameDay(inicio, dia);
     });
   }
 
-  DateTime? _primeraFechaDisponible(
-    DateTime desde, {
-    String? excluirEventoId,
-  }) {
+  DateTime? _primeraFechaDisponible(DateTime desde, {String? excluirEventoId}) {
     var dia = DateUtils.dateOnly(desde);
     for (var intento = 0; intento < 3650; intento++) {
       if (!_fechaOcupada(dia, excluirEventoId: excluirEventoId)) return dia;
@@ -391,20 +421,23 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       _mensaje('Solo se puede reprogramar un culto que sigue programado.');
       return;
     }
-    final reprogramaciones =
-        (evento['reprogramaciones'] as num?)?.toInt() ?? 0;
+    final reprogramaciones = (evento['reprogramaciones'] as num?)?.toInt() ?? 0;
     if (reprogramaciones >= 1) {
-      _mensaje('Este culto ya fue reprogramado una vez. Coordina otro anfitrión.');
+      _mensaje(
+        widget.modoAireLibre
+            ? 'Este culto al aire libre ya fue reprogramado una vez.'
+            : 'Este culto ya fue reprogramado una vez. Coordina otro anfitrión.',
+      );
       return;
     }
     final fechaActual =
         DateTime.tryParse(evento['empieza_en']?.toString() ?? '')?.toLocal() ??
         DateTime.now().add(const Duration(days: 7));
-    if (DateTime.now().isAfter(
-      fechaActual.subtract(const Duration(days: 7)),
-    )) {
+    if (DateTime.now().isAfter(fechaActual.subtract(const Duration(days: 7)))) {
       _mensaje(
-        'El plazo para reprogramar cerró. Coordina otro anfitrión para el culto.',
+        widget.modoAireLibre
+            ? 'El plazo para reprogramar este culto cerró.'
+            : 'El plazo para reprogramar cerró. Coordina otro anfitrión para el culto.',
       );
       return;
     }
@@ -413,7 +446,10 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     );
     final fechaInicial =
         !DateUtils.dateOnly(fechaActual).isBefore(fechaMinima) &&
-            !_fechaOcupada(fechaActual, excluirEventoId: evento['id'].toString())
+            !_fechaOcupada(
+              fechaActual,
+              excluirEventoId: evento['id'].toString(),
+            )
         ? DateUtils.dateOnly(fechaActual)
         : _primeraFechaDisponible(
             fechaMinima,
@@ -429,10 +465,8 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       firstDate: fechaMinima,
       lastDate: DateTime(2100),
       helpText: 'Selecciona una fecha disponible',
-      selectableDayPredicate: (dia) => !_fechaOcupada(
-        dia,
-        excluirEventoId: evento['id'].toString(),
-      ),
+      selectableDayPredicate: (dia) =>
+          !_fechaOcupada(dia, excluirEventoId: evento['id'].toString()),
     );
     if (fecha == null || !mounted) return;
     final hora = await showTimePicker(
@@ -448,7 +482,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       hora.minute,
     );
     if (nuevaFecha.isBefore(DateTime.now().add(const Duration(days: 7)))) {
-      _mensaje('La nueva fecha también debe quedar al menos una semana adelante.');
+      _mensaje(
+        'La nueva fecha también debe quedar al menos una semana adelante.',
+      );
       return;
     }
     setState(() => _guardando = true);
@@ -459,7 +495,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
           .eq('id', evento['id'].toString());
       await _cargar();
       _mensaje(
-        'Culto reprogramado. Se avisó al anfitrión y a las áreas involucradas.',
+        widget.modoAireLibre
+            ? 'Culto al aire libre reprogramado. Se avisó a las áreas involucradas.'
+            : 'Culto reprogramado. Se avisó al anfitrión y a las áreas involucradas.',
       );
     } catch (e) {
       _mensaje('No se pudo reprogramar el culto: $e');
@@ -542,7 +580,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                           final direccion = ubicacion.text.trim();
                           if (direccion.isEmpty &&
                               enlaceMapa.text.trim().isEmpty) {
-                            _mensaje('Escribe la dirección para abrir Google Maps.');
+                            _mensaje(
+                              'Escribe la dirección para abrir Google Maps.',
+                            );
                             return;
                           }
                           _abrirGoogleMaps(direccion, enlaceMapa.text);
@@ -631,11 +671,15 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     if (!_esTitular || _guardando) return;
     if (_encargadosCulto.isEmpty) {
       _mensaje(
-        'Asigna al titular y sus tres colaboradores manuales en Directiva y equipos antes de programar.',
+        widget.modoAireLibre
+            ? 'No se pudo identificar al encargado de Evangelismo.'
+            : 'Asigna al titular y sus tres colaboradores manuales en Directiva y equipos antes de programar.',
       );
       return;
     }
-    final titulo = TextEditingController(text: 'Culto familiar');
+    final titulo = TextEditingController(
+      text: widget.modoAireLibre ? 'Culto al aire libre' : 'Culto familiar',
+    );
     final lugar = TextEditingController(
       text: solicitud?['lugar']?.toString() ?? '',
     );
@@ -647,13 +691,11 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     );
     final predicadorExterno = TextEditingController();
     final solicitanteId = solicitud?['solicitante_miembro_id']?.toString();
-    var anfitrionId = _miembros.any(
-      (m) => m['id'].toString() == solicitanteId,
-    )
+    // Una solicitud de miembro propone a esa persona como anfitrión. Si el
+    // culto se crea manualmente, el líder debe elegir anfitrión explícitamente.
+    var anfitrionId = _miembros.any((m) => m['id'].toString() == solicitanteId)
         ? solicitanteId
-        : _miembros.isEmpty
-        ? null
-        : _miembros.first['id'].toString();
+        : null;
     var encargadoId = _encargadosCulto.first['id'].toString();
     String? predicadorId;
     var usaPredicadorExterno = false;
@@ -670,7 +712,11 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
               horizontal: 16,
               vertical: 18,
             ),
-            title: const Text('Programar culto familiar'),
+            title: Text(
+              widget.modoAireLibre
+                  ? 'Programar culto al aire libre'
+                  : 'Programar culto familiar',
+            ),
             content: SizedBox(
               width: 520,
               child: SingleChildScrollView(
@@ -713,8 +759,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                           firstDate: fechaMinima,
                           lastDate: DateTime(2100),
                           helpText: 'Selecciona una fecha disponible',
-                          selectableDayPredicate: (dia) =>
-                              !_fechaOcupada(dia),
+                          selectableDayPredicate: (dia) => !_fechaOcupada(dia),
                         );
                         if (elegida == null || !context.mounted) return;
                         final horaElegida = await showTimePicker(
@@ -728,26 +773,33 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                         });
                       },
                     ),
-                    DropdownButtonFormField<String>(
-                      initialValue: anfitrionId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Casa del miembro anfitrión',
-                      ),
-                      items: _miembros
-                          .map(
-                            (m) => DropdownMenuItem(
-                              value: m['id'].toString(),
-                              child: Text(
-                                m['nombre'].toString(),
-                                overflow: TextOverflow.ellipsis,
+                    if (!widget.modoAireLibre)
+                      DropdownButtonFormField<String>(
+                        initialValue: anfitrionId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Casa del miembro anfitrión',
+                        ),
+                        items: _miembros
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m['id'].toString(),
+                                child: Text(
+                                  m['nombre'].toString(),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) =>
-                          refrescar(() => anfitrionId = value),
-                    ),
+                            )
+                            .toList(),
+                        onChanged: (value) =>
+                            refrescar(() => anfitrionId = value),
+                      )
+                    else
+                      const ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.campaign_outlined),
+                        title: Text('Actividad coordinada por Evangelismo'),
+                      ),
                     const SizedBox(height: 10),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -790,27 +842,35 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                         onChanged: (value) =>
                             refrescar(() => predicadorId = value),
                       ),
-                    DropdownButtonFormField<String>(
-                      initialValue: encargadoId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Encargado de este culto',
-                      ),
-                      items: _encargadosCulto
-                          .map(
-                            (m) => DropdownMenuItem(
-                              value: m['id'].toString(),
-                              child: Text(
-                                m['nombre'].toString(),
-                                overflow: TextOverflow.ellipsis,
+                    if (!widget.modoAireLibre)
+                      DropdownButtonFormField<String>(
+                        initialValue: encargadoId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Encargado de este culto',
+                        ),
+                        items: _encargadosCulto
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m['id'].toString(),
+                                child: Text(
+                                  m['nombre'].toString(),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) => refrescar(() {
-                        if (value != null) encargadoId = value;
-                      }),
-                    ),
+                            )
+                            .toList(),
+                        onChanged: (value) => refrescar(() {
+                          if (value != null) encargadoId = value;
+                        }),
+                      )
+                    else
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.person_outline),
+                        title: const Text('Encargado de Evangelismo'),
+                        subtitle: Text(_nombreMiembro(_miembroId)),
+                      ),
                     TextField(
                       controller: lugar,
                       maxLength: 500,
@@ -827,10 +887,8 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                         prefixIcon: const Icon(Icons.map_outlined),
                         suffixIcon: IconButton(
                           tooltip: 'Abrir ubicación',
-                          onPressed: () => _abrirGoogleMaps(
-                            lugar.text.trim(),
-                            mapa.text,
-                          ),
+                          onPressed: () =>
+                              _abrirGoogleMaps(lugar.text.trim(), mapa.text),
                           icon: const Icon(Icons.open_in_new),
                         ),
                       ),
@@ -852,7 +910,8 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                 child: const Text('Cancelar'),
               ),
               FilledButton.icon(
-                onPressed: anfitrionId == null ||
+                onPressed:
+                    (!widget.modoAireLibre && anfitrionId == null) ||
                         titulo.text.trim().length < 3 ||
                         _fechaOcupada(fecha)
                     ? null
@@ -861,7 +920,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                         'lugar': lugar.text.trim(),
                         'maps_url': mapa.text.trim(),
                         'lineas': lineas.text.trim(),
-                        'anfitrion_id': anfitrionId,
+                        'anfitrion_id': widget.modoAireLibre
+                            ? _miembroId
+                            : anfitrionId,
                         'encargado_id': encargadoId,
                         'predicador_id': usaPredicadorExterno
                             ? null
@@ -897,6 +958,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
           .from('cultos_familiares_eventos')
           .insert({
             'organizacion_id': widget.organizacionId,
+            'tipo_evento': widget.modoAireLibre ? 'aire_libre' : 'familiar',
             'titulo': datos['titulo'],
             'empieza_en': datos['empieza_en'],
             'anfitrion_miembro_id': datos['anfitrion_id'],
@@ -937,7 +999,13 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     }
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Solicitar culto familiar')),
+        appBar: AppBar(
+          title: Text(
+            widget.modoAireLibre
+                ? 'Culto al aire libre'
+                : 'Solicitar culto familiar',
+          ),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -952,9 +1020,283 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     final pendientes = _solicitudes
         .where((s) => s['estado'] == 'pendiente')
         .toList();
+    final vistaEncargado =
+        _esTitular && (widget.modoEncargado || widget.modoAireLibre);
+    final eventosVisibles = _eventos.where(
+      (evento) =>
+          evento['tipo_evento'] ==
+          (widget.modoAireLibre ? 'aire_libre' : 'familiar'),
+    );
+    final cultosProgramados = <Widget>[
+      const SizedBox(height: 16),
+      Text(
+        widget.modoAireLibre
+            ? 'Cultos al aire libre programados'
+            : 'Cultos familiares programados',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      if (eventosVisibles.isEmpty)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              widget.modoAireLibre
+                  ? 'Todavía no hay cultos al aire libre programados.'
+                  : 'Todavía no hay cultos familiares programados.',
+            ),
+          ),
+        ),
+      ...eventosVisibles.map(
+        (evento) => Card(
+          child: ExpansionTile(
+            initiallyExpanded:
+                evento['id'].toString() == widget.eventoIdInicial,
+            leading: const Icon(Icons.event_available_outlined),
+            title: Text(evento['titulo'].toString()),
+            subtitle: Text(
+              '${_fechaHora(evento['empieza_en'])} · ${evento['lugar']?.toString().isNotEmpty == true ? evento['lugar'] : 'Ubicación pendiente'}',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              _tarjetaCronogramaLimpio(
+                evento,
+                mostrarComisiones: vistaEncargado,
+              ),
+              if (!vistaEncargado &&
+                  evento['estado'] == 'programado' &&
+                  evento['anfitrion_miembro_id']?.toString() == _miembroId &&
+                  _puedeReprogramarAhora(evento))
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _guardando
+                        ? null
+                        : () => _reprogramarCulto(evento),
+                    icon: const Icon(Icons.edit_calendar_outlined),
+                    label: const Text('Reprogramar fecha'),
+                  ),
+                ),
+              if (vistaEncargado) ...[
+                _detalle(
+                  evento['tipo_evento'] == 'aire_libre'
+                      ? 'Responsable de Evangelismo'
+                      : 'Anfitrión',
+                  _nombreMiembro(evento['anfitrion_miembro_id']),
+                ),
+                if (evento['maps_url']?.toString().trim().isNotEmpty == true ||
+                    evento['lugar']?.toString().trim().isNotEmpty == true)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _abrirGoogleMaps(
+                        evento['lugar']?.toString() ?? '',
+                        evento['maps_url']?.toString(),
+                      ),
+                      icon: const Icon(Icons.map_outlined),
+                      label: const Text('Abrir ubicación en Google Maps'),
+                    ),
+                  ),
+                if (evento['estado'] == 'programado' &&
+                    (_esTitular ||
+                        evento['anfitrion_miembro_id']?.toString() ==
+                            _miembroId)) ...[
+                  if (((evento['reprogramaciones'] as num?)?.toInt() ?? 0) <
+                          1 &&
+                      !DateTime.now().isAfter(
+                        (DateTime.tryParse(
+                                  evento['empieza_en']?.toString() ?? '',
+                                )?.toLocal() ??
+                                DateTime.now())
+                            .subtract(const Duration(days: 7)),
+                      ))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _guardando
+                            ? null
+                            : () => _reprogramarCulto(evento),
+                        icon: const Icon(Icons.edit_calendar_outlined),
+                        label: const Text('Reprogramar fecha'),
+                      ),
+                    )
+                  else
+                    _detalle(
+                      'Reprogramación',
+                      ((evento['reprogramaciones'] as num?)?.toInt() ?? 0) >= 1
+                          ? 'Ya se utilizó la única reprogramación permitida.'
+                          : 'El plazo cerró una semana antes del culto.',
+                    ),
+                ],
+                _detalle(
+                  evento['tipo_evento'] == 'aire_libre'
+                      ? 'Encargado de Evangelismo'
+                      : 'Encargado de este culto',
+                  _nombreMiembro(evento['encargado_miembro_id']),
+                ),
+                _detalle(
+                  'Predicador',
+                  evento['predicador_externo']?.toString().trim().isNotEmpty ==
+                          true
+                      ? evento['predicador_externo'].toString()
+                      : evento['predicador_miembro_id'] == null
+                      ? 'Pendiente de definir'
+                      : _nombreMiembro(evento['predicador_miembro_id']),
+                ),
+                if (evento['lineas_micro']?.toString().trim().isNotEmpty ==
+                    true)
+                  _detalle(
+                    'Líneas de micro',
+                    evento['lineas_micro'].toString(),
+                  ),
+                const SizedBox(height: 12),
+                Text(
+                  evento['tipo_evento'] == 'aire_libre'
+                      ? 'Comisiones del culto al aire libre'
+                      : 'Comisiones del culto familiar',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                ..._comisiones
+                    .where(
+                      (fila) =>
+                          fila['evento_id'].toString() ==
+                          evento['id'].toString(),
+                    )
+                    .map((comision) {
+                      final detalleComision = [
+                        if (comision['detalle']?.toString().trim().isNotEmpty ==
+                            true)
+                          comision['detalle'].toString(),
+                        if (comision['logistica_transporte']
+                                ?.toString()
+                                .trim()
+                                .isNotEmpty ==
+                            true)
+                          'Transporte: ${comision['logistica_transporte']}',
+                        if (comision['logistica_materiales']
+                                ?.toString()
+                                .trim()
+                                .isNotEmpty ==
+                            true)
+                          'Materiales: ${comision['logistica_materiales']}',
+                        if (comision['logistica_iluminacion']
+                                ?.toString()
+                                .trim()
+                                .isNotEmpty ==
+                            true)
+                          'Iluminación: ${comision['logistica_iluminacion']}',
+                        if (comision['logistica_observaciones']
+                                ?.toString()
+                                .trim()
+                                .isNotEmpty ==
+                            true)
+                          'Notas: ${comision['logistica_observaciones']}',
+                      ];
+                      final esTitularComision =
+                          comision['cargo_id'] != null &&
+                          _misCargoIds.contains(
+                            comision['cargo_id'].toString(),
+                          );
+                      final esRefrigerio = comision['codigo'] == 'REF';
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          _nombreComision(comision['codigo']?.toString()),
+                        ),
+                        subtitle: Text(
+                          [
+                            _estadoComision(comision['estado']?.toString()),
+                            ...detalleComision,
+                          ].join(' · '),
+                        ),
+                        trailing: esTitularComision
+                            ? IconButton(
+                                tooltip: 'Asignar equipo',
+                                icon: const Icon(Icons.group_add_outlined),
+                                onPressed: _guardando
+                                    ? null
+                                    : () => _responderComision(comision),
+                              )
+                            : null,
+                        onTap: esRefrigerio
+                            ? () => _abrirMenuRefrigerio(evento)
+                            : null,
+                      );
+                    }),
+                if (_comisiones
+                    .where(
+                      (fila) =>
+                          fila['evento_id'].toString() ==
+                              evento['id'].toString() &&
+                          fila['codigo'] == 'REF',
+                    )
+                    .isEmpty)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Refrigerio'),
+                    subtitle: const Text('Sin equipo asignado'),
+                  ),
+                if (widget.modoAireLibre) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Equipos para repartir folletos',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Cuatro equipos de cuatro personas. Cada equipo trabaja como máximo a dos cuadras del lugar del culto.',
+                  ),
+                  ..._tarjetasEquiposAireLibre(evento),
+                  if (vistaEncargado &&
+                      _equiposDelEventoAireLibre(evento).isEmpty &&
+                      evento['estado'] == 'programado') ...[
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      onPressed: _guardando
+                          ? null
+                          : () => _generarEquiposAireLibre(evento),
+                      icon: const Icon(Icons.groups_2_outlined),
+                      label: const Text('Formar los cuatro equipos'),
+                    ),
+                  ],
+                ],
+                if (evento['tipo_evento'] != 'aire_libre' &&
+                    _puedeChatearLogistica(evento)) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _abrirChatLogistica(evento),
+                    icon: const Icon(Icons.chat_outlined),
+                    label: const Text(
+                      'Conversación entre Logística y anfitrión',
+                    ),
+                  ),
+                ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: evento['calendario_id'] == null
+                        ? null
+                        : () => context.push(
+                            '/organizacion/${widget.organizacionId}/calendario?evento=${evento['calendario_id']}',
+                          ),
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    label: const Text('Ver en calendario general'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Solicitar culto familiar'),
+        title: Text(
+          widget.modoAireLibre
+              ? 'Culto al aire libre'
+              : vistaEncargado
+              ? 'Cultos familiares'
+              : 'Solicitar culto familiar',
+        ),
         actions: [
           IconButton(
             tooltip: 'Actualizar',
@@ -968,24 +1310,28 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.home_work_outlined),
-                title: const Text('Quiero un culto familiar'),
-                subtitle: const Text(
-                  'Envía la fecha, dirección y referencias de transporte a la persona encargada.',
+            if (vistaEncargado || widget.modoAireLibre) ...cultosProgramados,
+            if (!vistaEncargado && !widget.modoAireLibre)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.home_work_outlined),
+                  title: const Text('Quiero un culto familiar'),
+                  subtitle: const Text(
+                    'Envía la fecha, dirección y referencias de transporte a la persona encargada.',
+                  ),
+                  trailing: _guardando
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chevron_right),
+                  onTap: _guardando ? null : _solicitarCulto,
                 ),
-                trailing: _guardando
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right),
-                onTap: _guardando ? null : _solicitarCulto,
               ),
-            ),
-            if (misSolicitudes.isNotEmpty) ...[
+            if (!vistaEncargado &&
+                !widget.modoAireLibre &&
+                misSolicitudes.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
                 'Mis solicitudes',
@@ -1002,7 +1348,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                 ),
               ),
             ],
-            if (_esTitular && widget.modoEncargado) ...[
+            if (vistaEncargado && !widget.modoAireLibre) ...[
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -1060,236 +1406,16 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
               FilledButton.icon(
                 onPressed: _guardando ? null : () => _programarCulto(),
                 icon: const Icon(Icons.add),
-                label: const Text('Programar culto familiar'),
+                label: Text('Programar nuevo culto'),
               ),
             ],
-            const SizedBox(height: 16),
-            Text(
-              'Cultos programados',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (_eventos.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('Todavía no hay cultos familiares programados.'),
-                ),
+            if (vistaEncargado && widget.modoAireLibre)
+              FilledButton.icon(
+                onPressed: _guardando ? null : () => _programarCulto(),
+                icon: const Icon(Icons.add),
+                label: const Text('Programar culto al aire libre'),
               ),
-            ..._eventos.map(
-              (evento) => Card(
-                child: ExpansionTile(
-                  leading: const Icon(Icons.event_available_outlined),
-                  title: Text(evento['titulo'].toString()),
-                  subtitle: Text(
-                    '${_fechaHora(evento['empieza_en'])} · ${evento['lugar']?.toString().isNotEmpty == true ? evento['lugar'] : 'Ubicación pendiente'}',
-                  ),
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    _detalle(
-                      'Anfitrión',
-                      _nombreMiembro(evento['anfitrion_miembro_id']),
-                    ),
-                    if (evento['maps_url']?.toString().trim().isNotEmpty ==
-                            true ||
-                        evento['lugar']?.toString().trim().isNotEmpty == true)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => _abrirGoogleMaps(
-                            evento['lugar']?.toString() ?? '',
-                            evento['maps_url']?.toString(),
-                          ),
-                          icon: const Icon(Icons.map_outlined),
-                          label: const Text('Abrir ubicación en Google Maps'),
-                        ),
-                      ),
-                    if (evento['estado'] == 'programado' &&
-                        (_esTitular ||
-                            evento['anfitrion_miembro_id']?.toString() ==
-                                _miembroId)) ...[
-                      if (((evento['reprogramaciones'] as num?)?.toInt() ??
-                                  0) <
-                              1 &&
-                          !DateTime.now().isAfter(
-                            (DateTime.tryParse(
-                                      evento['empieza_en']?.toString() ?? '',
-                                    )?.toLocal() ??
-                                    DateTime.now())
-                                .subtract(const Duration(days: 7)),
-                          ))
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                            onPressed: _guardando
-                                ? null
-                                : () => _reprogramarCulto(evento),
-                            icon: const Icon(Icons.edit_calendar_outlined),
-                            label: const Text('Reprogramar fecha'),
-                          ),
-                        )
-                      else
-                        _detalle(
-                          'Reprogramación',
-                          ((evento['reprogramaciones'] as num?)?.toInt() ??
-                                      0) >=
-                                  1
-                              ? 'Ya se utilizó la única reprogramación permitida. Coordina otro anfitrión.'
-                              : 'El plazo cerró una semana antes del culto. Coordina otro anfitrión.',
-                        ),
-                    ],
-                    _detalle(
-                      'Encargado de este culto',
-                      _nombreMiembro(evento['encargado_miembro_id']),
-                    ),
-                    _detalle(
-                      'Predicador',
-                      evento['predicador_externo']
-                                  ?.toString()
-                                  .trim()
-                                  .isNotEmpty ==
-                              true
-                          ? evento['predicador_externo'].toString()
-                          : evento['predicador_miembro_id'] == null
-                          ? 'Pendiente de definir'
-                          : _nombreMiembro(evento['predicador_miembro_id']),
-                    ),
-                    if (evento['lineas_micro']?.toString().trim().isNotEmpty ==
-                        true)
-                      _detalle(
-                        'Líneas de micro',
-                        evento['lineas_micro'].toString(),
-                      ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Cronograma',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    ..._programa
-                        .where(
-                          (fila) =>
-                              fila['evento_id'].toString() ==
-                              evento['id'].toString(),
-                        )
-                        .map((fila) {
-                          final ids =
-                              (fila['asignados_miembro_ids'] as List? ??
-                                      const [])
-                                  .map((id) => _nombreMiembro(id))
-                                  .toList();
-                          final externo = fila['texto_externo']
-                              ?.toString()
-                              .trim();
-                          final responsables = externo?.isNotEmpty == true
-                              ? externo!
-                              : ids.isEmpty
-                              ? 'Pendiente de asignar'
-                              : ids.join(', ');
-                          return _detalle(
-                            _nombreSeccion(fila['seccion']?.toString()),
-                            responsables,
-                          );
-                        }),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Comisiones del culto familiar',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    ..._comisiones
-                        .where(
-                          (fila) =>
-                              fila['evento_id'].toString() ==
-                              evento['id'].toString(),
-                        )
-                        .map((comision) {
-                          final asignados =
-                              (comision['asignados_miembro_ids'] as List? ??
-                                      const [])
-                                  .map((id) => _nombreMiembro(id))
-                                  .toList();
-                          final esTitularComision =
-                              comision['cargo_id'] != null &&
-                              _misCargoIds.contains(
-                                comision['cargo_id'].toString(),
-                              );
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(
-                              _nombreComision(comision['codigo']?.toString()),
-                            ),
-                            subtitle: Text(
-                              [
-                                _estadoComision(comision['estado']?.toString()),
-                                if (asignados.isNotEmpty) asignados.join(', '),
-                                if (comision['detalle']
-                                        ?.toString()
-                                        .trim()
-                                        .isNotEmpty ==
-                                    true)
-                                  comision['detalle'].toString(),
-                                if (comision['logistica_transporte']
-                                        ?.toString()
-                                        .trim()
-                                        .isNotEmpty ==
-                                    true)
-                                  'Transporte: ${comision['logistica_transporte']}',
-                                if (comision['logistica_materiales']
-                                        ?.toString()
-                                        .trim()
-                                        .isNotEmpty ==
-                                    true)
-                                  'Materiales: ${comision['logistica_materiales']}',
-                                if (comision['logistica_iluminacion']
-                                        ?.toString()
-                                        .trim()
-                                        .isNotEmpty ==
-                                    true)
-                                  'Iluminación: ${comision['logistica_iluminacion']}',
-                                if (comision['logistica_observaciones']
-                                        ?.toString()
-                                        .trim()
-                                        .isNotEmpty ==
-                                    true)
-                                  'Notas: ${comision['logistica_observaciones']}',
-                              ].join(' · '),
-                            ),
-                            trailing: esTitularComision
-                                ? IconButton(
-                                    tooltip: 'Asignar equipo',
-                                    icon: const Icon(Icons.group_add_outlined),
-                                    onPressed: _guardando
-                                        ? null
-                                        : () => _responderComision(comision),
-                                  )
-                                : null,
-                          );
-                        }),
-                    _panelMenuRefrigerio(evento),
-                    if (_puedeChatearLogistica(evento)) ...[
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _abrirChatLogistica(evento),
-                        icon: const Icon(Icons.chat_outlined),
-                        label: const Text(
-                          'Conversación entre Logística y anfitrión',
-                        ),
-                      ),
-                    ],
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: evento['calendario_id'] == null
-                            ? null
-                            : () => context.push(
-                                '/organizacion/${widget.organizacionId}/calendario?evento=${evento['calendario_id']}',
-                              ),
-                        icon: const Icon(Icons.calendar_month_outlined),
-                        label: const Text('Ver en calendario general'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            if (!vistaEncargado && !widget.modoAireLibre) ...cultosProgramados,
           ],
         ),
       ),
@@ -1311,11 +1437,10 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     );
     if (comisiones.isEmpty) return false;
     final refrigerio = comisiones.first;
-    return (refrigerio['cargo_id'] != null &&
-            _misCargoIds.contains(refrigerio['cargo_id'].toString())) ||
-        (refrigerio['asignados_miembro_ids'] as List? ?? const [])
-            .map((id) => id.toString())
-            .contains(_miembroId);
+    // La comisión puede incluir colaboradores para participar en el evento,
+    // pero administrar el menú y pedir su compra corresponde al titular actual.
+    return refrigerio['cargo_id'] != null &&
+        _misCargoIds.contains(refrigerio['cargo_id'].toString());
   }
 
   double _totalMenu(Map<String, dynamic> menu) {
@@ -1329,28 +1454,57 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     });
   }
 
-  Widget _panelMenuRefrigerio(Map<String, dynamic> evento) {
+  Future<void> _abrirMenuRefrigerio(Map<String, dynamic> evento) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 760),
+        title: const Text('Refrigerio'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: _panelMenuRefrigerio(
+              evento,
+              cerrarPanel: () => Navigator.pop(dialogContext),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _panelMenuRefrigerio(
+    Map<String, dynamic> evento, {
+    required VoidCallback cerrarPanel,
+  }) {
     final menu = _menuPorEvento[evento['id'].toString()];
     final puedeGestionar = _puedeGestionarMenu(evento);
     final ingredientes = (menu?['ingredientes'] as List? ?? const [])
         .cast<Map<String, dynamic>>();
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Refrigerio', style: Theme.of(context).textTheme.titleSmall),
-            if (menu == null) ...[
-              const SizedBox(height: 4),
-              const Text('El equipo todavía no ha preparado el menú.'),
-            ] else ...[
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (menu == null) ...[
+            const SizedBox(height: 4),
+            const Text('El equipo todavía no ha preparado el menú.'),
+          ] else ...[
+            const SizedBox(height: 6),
+            Text(
+              menu['nombre'].toString(),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            if (puedeGestionar) ...[
               const SizedBox(height: 6),
-              Text(
-                '${menu['nombre']} · ${menu['porciones']} porciones',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+              Text('${menu['porciones']} porciones'),
               if (menu['notas']?.toString().trim().isNotEmpty == true)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -1371,46 +1525,51 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.shopping_basket_outlined, size: 20),
                   title: Text('$cantidad $unidad · $nombre'),
-                  subtitle: puedeGestionar
-                      ? Text(
-                          'Estimado: Bs ${precio.toStringAsFixed(2)} por unidad',
-                        )
-                      : null,
+                  subtitle: Text(
+                    'Estimado: Bs ${precio.toStringAsFixed(2)} por unidad',
+                  ),
                 );
               }),
-              if (puedeGestionar)
-                Text(
-                  'Total estimado: Bs ${_totalMenu(menu).toStringAsFixed(2)}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-            ],
-            if (puedeGestionar) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _guardando
-                        ? null
-                        : () => _editarMenuRefrigerio(evento, menu),
-                    icon: const Icon(Icons.restaurant_menu_outlined),
-                    label: Text(menu == null ? 'Preparar menú' : 'Editar menú'),
-                  ),
-                  if (menu != null)
-                    FilledButton.tonalIcon(
-                      onPressed: _guardando || ingredientes.isEmpty
-                          ? null
-                          : () => _solicitarCompraMenu(evento, menu),
-                      icon: const Icon(Icons.shopping_cart_outlined),
-                      label: const Text('Enviar lista a Tesorería'),
-                    ),
-                ],
+              Text(
+                'Total estimado: Bs ${_totalMenu(menu).toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ],
-            _panelPagoRefrigerio(evento),
           ],
-        ),
+          if (puedeGestionar) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _guardando
+                      ? null
+                      : () => _editarMenuRefrigerio(
+                          evento,
+                          menu,
+                          cerrarPanel: cerrarPanel,
+                        ),
+                  icon: const Icon(Icons.restaurant_menu_outlined),
+                  label: Text(menu == null ? 'Preparar menú' : 'Editar menú'),
+                ),
+                if (menu != null)
+                  FilledButton.tonalIcon(
+                    onPressed: _guardando || ingredientes.isEmpty
+                        ? null
+                        : () => _solicitarCompraMenu(
+                            evento,
+                            menu,
+                            cerrarPanel: cerrarPanel,
+                          ),
+                    icon: const Icon(Icons.shopping_cart_outlined),
+                    label: const Text('Enviar lista a Tesorería'),
+                  ),
+              ],
+            ),
+          ],
+          _panelPagoRefrigerio(evento),
+        ],
       ),
     );
   }
@@ -1641,8 +1800,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
 
   Future<void> _editarMenuRefrigerio(
     Map<String, dynamic> evento,
-    Map<String, dynamic>? menuExistente,
-  ) async {
+    Map<String, dynamic>? menuExistente, {
+    VoidCallback? cerrarPanel,
+  }) async {
     if (!_puedeGestionarMenu(evento) || _guardando) return;
     final nombre = TextEditingController(
       text: menuExistente?['nombre']?.toString() ?? '',
@@ -1889,6 +2049,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       );
       await _cargar();
       _mensaje('Menú e ingredientes guardados.');
+      cerrarPanel?.call();
     } catch (e) {
       _mensaje('No se pudo guardar el menú: $e');
     } finally {
@@ -1898,8 +2059,9 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
 
   Future<void> _solicitarCompraMenu(
     Map<String, dynamic> evento,
-    Map<String, dynamic> menu,
-  ) async {
+    Map<String, dynamic> menu, {
+    VoidCallback? cerrarPanel,
+  }) async {
     if (!_puedeGestionarMenu(evento) || _guardando) return;
     final total = _totalMenu(menu);
     final confirmar = await showDialog<bool>(
@@ -1933,6 +2095,7 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       );
       await _cargar();
       _mensaje('Lista enviada a Tesorería para aprobación.');
+      cerrarPanel?.call();
     } catch (e) {
       _mensaje('No se pudo enviar la lista a Tesorería: $e');
     } finally {
@@ -1952,6 +2115,60 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     _ => 'Comisión',
   };
 
+  List<Map<String, dynamic>> _equiposDelEventoAireLibre(
+    Map<String, dynamic> evento,
+  ) => _equiposAireLibre
+      .where((fila) => fila['evento_id'].toString() == evento['id'].toString())
+      .toList()
+    ..sort((a, b) => (a['grupo'] as num).compareTo(b['grupo'] as num));
+
+  List<Widget> _tarjetasEquiposAireLibre(Map<String, dynamic> evento) {
+    final filas = _equiposDelEventoAireLibre(evento);
+    final grupos = <int, List<Map<String, dynamic>>>{};
+    for (final fila in filas) {
+      final grupo = (fila['grupo'] as num).toInt();
+      grupos.putIfAbsent(grupo, () => []).add(fila);
+    }
+    return grupos.entries.map((entrada) {
+      final integrantes = entrada.value;
+      final jefe = integrantes.where((fila) => fila['es_lider'] == true);
+      final nombres = integrantes
+          .where((fila) => fila['es_lider'] != true)
+          .map((fila) => _nombreMiembro(fila['miembro_id']))
+          .toList();
+      return Card(
+        child: ListTile(
+          leading: CircleAvatar(child: Text('${entrada.key}')),
+          title: Text('Grupo ${entrada.key} · ${integrantes.first['sector']}'),
+          subtitle: Text(
+            'Jefe: ${jefe.isEmpty ? 'Pendiente' : _nombreMiembro(jefe.first['miembro_id'])}\n'
+            'Equipo: ${nombres.isEmpty ? 'Pendiente' : nombres.join(', ')}',
+          ),
+          isThreeLine: true,
+        ),
+      );
+    }).toList();
+  }
+
+  Future<void> _generarEquiposAireLibre(Map<String, dynamic> evento) async {
+    setState(() => _guardando = true);
+    try {
+      await _db.rpc(
+        'coral_aire_libre_generar_equipos',
+        params: {
+          'p_organizacion_id': widget.organizacionId,
+          'p_evento_id': evento['id'].toString(),
+        },
+      );
+      await _cargar();
+      _mensaje('Se formaron los cuatro equipos de evangelismo.');
+    } catch (e) {
+      _mensaje('No se pudieron formar los equipos: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
+  }
+
   String _nombreSeccion(String? seccion) => switch (seccion) {
     'inicio' => 'Inicio',
     'alabanza' => 'Alabanza',
@@ -1961,6 +2178,111 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
     'mensaje' => 'Mensaje',
     _ => 'Actividad',
   };
+
+  bool _puedeReprogramarAhora(Map<String, dynamic> evento) {
+    final reprogramaciones = (evento['reprogramaciones'] as num?)?.toInt() ?? 0;
+    final fecha = DateTime.tryParse(
+      evento['empieza_en']?.toString() ?? '',
+    )?.toLocal();
+    return reprogramaciones < 1 &&
+        fecha != null &&
+        DateTime.now().isBefore(fecha.subtract(const Duration(days: 7)));
+  }
+
+  Widget _tarjetaCronogramaLimpio(
+    Map<String, dynamic> evento, {
+    required bool mostrarComisiones,
+  }) {
+    final filasPrograma =
+        _programa
+            .where(
+              (fila) => fila['evento_id'].toString() == evento['id'].toString(),
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                (a['orden'] as num? ?? 0).compareTo(b['orden'] as num? ?? 0),
+          );
+    final filasComisiones = _comisiones
+        .where(
+          (fila) => fila['evento_id'].toString() == evento['id'].toString(),
+        )
+        .toList();
+
+    Widget punto(String titulo, String responsables) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 4, right: 9),
+            child: Icon(Icons.check_circle_outline, size: 17),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titulo,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(responsables),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 14),
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Cronograma del culto',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text('${_fechaHora(evento['empieza_en'])} · ${evento['lugar']}'),
+            const Divider(height: 18),
+            ...filasPrograma.map((fila) {
+              final ids = (fila['asignados_miembro_ids'] as List? ?? const [])
+                  .map((id) => _nombreMiembro(id))
+                  .toList();
+              final externo = fila['texto_externo']?.toString().trim();
+              final responsables = externo?.isNotEmpty == true
+                  ? externo!
+                  : ids.isEmpty
+                  ? 'Pendiente de asignar'
+                  : ids.join(', ');
+              return punto(
+                _nombreSeccion(fila['seccion']?.toString()),
+                responsables,
+              );
+            }),
+            if (mostrarComisiones && filasComisiones.isNotEmpty) ...[
+              const Divider(height: 18),
+              Text('Comisiones', style: Theme.of(context).textTheme.titleSmall),
+              ...filasComisiones.map((fila) {
+                final ids = (fila['asignados_miembro_ids'] as List? ?? const [])
+                    .map((id) => _nombreMiembro(id))
+                    .toList();
+                final estado = _estadoComision(fila['estado']?.toString());
+                return punto(
+                  _nombreComision(fila['codigo']?.toString()),
+                  ids.isEmpty ? estado : '$estado · ${ids.join(', ')}',
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   String _estadoComision(String? estado) => switch (estado) {
     'respondida' => 'Equipo confirmado',
@@ -2074,12 +2396,6 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
           c['evento_id'].toString() == evento['id'].toString() &&
           c['codigo'] == 'LOG',
     );
-    if (logistica.isNotEmpty &&
-        (logistica.first['asignados_miembro_ids'] as List? ?? const [])
-            .map((id) => id.toString())
-            .contains(_miembroId)) {
-      return true;
-    }
     return _misCargoIds.any(
       (id) => logistica.any((c) => c['cargo_id']?.toString() == id),
     );

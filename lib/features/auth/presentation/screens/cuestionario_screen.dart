@@ -184,19 +184,22 @@ class _CuestionarioScreenState extends State<CuestionarioScreen>
     final preguntasRaw = await _supabase
         .from('cuestionario_preguntas')
         .select(
-          'id, version_id, numero, bloque, texto, tipo, obligatoria, '
+          'id, version_id, codigo, numero, bloque, texto, tipo, obligatoria, '
           'configuracion, cuestionario_opciones('
           'id, pregunta_id, codigo, texto, orden, activa, puntuaciones)',
         )
         .eq('version_id', _versionId)
         .order('numero');
 
-    // Al publicarse una versión con secciones nuevas, quien ya terminó la
-    // anterior responde solo las preguntas nuevas. Una evaluación en curso
-    // conserva su versión y siempre carga el cuestionario completo de esa
-    // versión.
+    // Al publicarse una versión con preguntas nuevas, quien ya terminó la
+    // anterior responde solo las nuevas. Se mantiene ese filtro si la nueva
+    // evaluación ya empezó y luego se reanuda; una evaluación pendiente de una
+    // versión anterior conserva todas las preguntas de esa versión.
     Set<String> codigosYaRespondidos = <String>{};
-    if (pendiente == null && membresiaId != null) {
+    final pendienteEsVersionActual =
+        pendiente != null && pendiente['version_id'] == _versionId;
+    if (membresiaId != null &&
+        (pendiente == null || pendienteEsVersionActual)) {
       final anterior = await _supabase
           .from('cuestionario_evaluaciones')
           .select('version_id')

@@ -27,6 +27,8 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
   final _recibe = TextEditingController();
   final _nota = TextEditingController();
   final Set<String> _servicios = {};
+  List<Map<String, dynamic>> _actividades = [];
+  String? _actividadSeleccionada;
   bool _cargando = true;
   bool _enviando = false;
   String? _cargoNombre;
@@ -100,6 +102,14 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
       if (!esTitular && !esApoyo) {
         throw Exception('Esta cartera no está asignada a tu perfil.');
       }
+      final actividadesRows = await _db
+          .from('organizacion_calendario_actividades')
+          .select('id, titulo, empieza_en, lugar')
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('estado', 'programada')
+          .gte('empieza_en', DateTime.now().toUtc().toIso8601String())
+          .order('empieza_en')
+          .limit(100);
       final nombre = cargo['nombre']?.toString() ?? 'Cartera';
       if (_normalizar(nombre) == 'encargado de refrigerio') {
         _servicios.add('transporte');
@@ -107,6 +117,7 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
       if (!mounted) return;
       setState(() {
         _cargoNombre = nombre;
+        _actividades = List<Map<String, dynamic>>.from(actividadesRows);
         _cargando = false;
       });
     } catch (error) {
@@ -120,6 +131,21 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
 
   String _fechaHora(DateTime fecha) =>
       '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year} · ${fecha.hour.toString().padLeft(2, '0')}:${fecha.minute.toString().padLeft(2, '0')}';
+
+  String _mesActualTexto() {
+    const meses = [
+      '', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+      'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+    ];
+    final ahora = DateTime.now();
+    return 'Cumpleaños del mes · ${meses[ahora.month]} ${ahora.year}';
+  }
+
+  String _fechaActividad(Object? valor) {
+    final fecha = DateTime.tryParse(valor?.toString() ?? '')?.toLocal();
+    if (fecha == null) return '';
+    return '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year}';
+  }
 
   Future<void> _elegirFechaHora() async {
     final ahora = DateTime.now();
@@ -153,6 +179,11 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
     if (_enviando || !_formKey.currentState!.validate()) return;
     if (_servicios.isEmpty) {
       _mensaje('Selecciona qué apoyo necesitas de Logística.');
+      return;
+    }
+    if (_actividadSeleccionada == null ||
+        (_actividadSeleccionada == 'otra' && _actividad.text.trim().length < 3)) {
+      _mensaje('Selecciona una actividad o escribe el motivo del pedido.');
       return;
     }
     if (_servicios.contains('transporte') &&
@@ -233,20 +264,74 @@ class _LogisticaSolicitudScreenState extends State<LogisticaSolicitudScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            TextFormField(
-              controller: _actividad,
-              autofocus: true,
-              maxLength: 160,
-              textCapitalization: TextCapitalization.sentences,
+            DropdownButtonFormField<String>(
+              key: ValueKey(_actividadSeleccionada),
+              initialValue: _actividadSeleccionada,
+              isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'Actividad o motivo del pedido',
-                hintText: 'Ejemplo: llevar la torta para la celebración',
+                labelText: 'Actividad relacionada',
+                helperText: 'Usa el mismo nombre de actividad que ve la organización.',
                 border: OutlineInputBorder(),
               ),
-              validator: (value) => (value?.trim().length ?? 0) < 3
-                  ? 'Describe brevemente para qué es el pedido.'
+              items: [
+                DropdownMenuItem<String>(
+                  value: 'cumpleanos',
+                  child: Text(_mesActualTexto()),
+                ),
+                ..._actividades.map(
+                  (actividad) => DropdownMenuItem<String>(
+                    value: 'calendario:${actividad['id']}',
+                    child: Text(
+                      '${actividad['titulo']} · ${_fechaActividad(actividad['empieza_en'])}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const DropdownMenuItem<String>(
+                  value: 'otra',
+                  child: Text('Otra actividad o motivo'),
+                ),
+              ],
+              onChanged: _enviando
+                  ? null
+                  : (value) {
+                      setState(() {
+                        _actividadSeleccionada = value;
+                        if (value == 'cumpleanos') {
+                          _actividad.text = _mesActualTexto();
+                        } else if (value?.startsWith('calendario:') == true) {
+                          final id = value!.substring('calendario:'.length);
+                          final actividad = _actividades.firstWhere(
+                            (fila) => fila['id'].toString() == id,
+                          );
+                          _actividad.text = actividad['titulo'].toString();
+                        } else {
+                          _actividad.clear();
+                        }
+                      });
+                    },
+              validator: (value) => value == null
+                  ? 'Selecciona una actividad.'
                   : null,
             ),
+            if (_actividadSeleccionada == 'otra') ...[
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _actividad,
+                autofocus: true,
+                maxLength: 160,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre de la actividad o motivo',
+                  hintText: 'Ejemplo: llevar la torta para la celebración',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => _actividadSeleccionada == 'otra' &&
+                        (value?.trim().length ?? 0) < 3
+                    ? 'Describe brevemente para qué es el pedido.'
+                    : null,
+              ),
+            ],
             const SizedBox(height: 8),
             Text(
               'Apoyo que necesitas',

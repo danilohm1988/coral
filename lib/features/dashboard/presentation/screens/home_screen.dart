@@ -77,8 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _revisarActualizacion() async {
-    final actualizacion =
-        await AppUpdateService.buscarActualizacionAndroid();
+    final actualizacion = await AppUpdateService.buscarActualizacionAndroid();
     if (!mounted || actualizacion == null || _avisoActualizacionMostrado) {
       return;
     }
@@ -373,7 +372,10 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    afinidad['afinidad_nombre']?.toString() ?? _nombreAfinidad(afinidad['afinidad_codigo']?.toString()),
+                    afinidad['afinidad_nombre']?.toString() ??
+                        _nombreAfinidad(
+                          afinidad['afinidad_codigo']?.toString(),
+                        ),
                     style: const TextStyle(color: _texto, fontSize: 12),
                   ),
                 ),
@@ -459,17 +461,31 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _cargarOrganizacionesDelUsuario(String userId) async {
-    final respuesta = await _supabase
+    final respuestaMembresias = await _supabase
         .from('organizacion_miembros')
-        .select(
-          'id, organizacion_id, usuario_id, rol, estado, '
-          'organizaciones(id, nombre, descripcion, estado, created_at)',
-        )
+        .select('id, organizacion_id, usuario_id, rol, estado')
         .eq('usuario_id', userId)
         .eq('estado', 'activo')
         .order('created_at');
 
-    final registros = List<Map<String, dynamic>>.from(respuesta);
+    final registros = List<Map<String, dynamic>>.from(respuestaMembresias);
+    final organizacionIds = registros
+        .map((m) => m['organizacion_id']?.toString())
+        .whereType<String>()
+        .toSet()
+        .toList();
+    final organizacionesPorId = <String, Map<String, dynamic>>{};
+    if (organizacionIds.isNotEmpty) {
+      final respuestaOrganizaciones = await _supabase
+          .from('organizaciones')
+          .select('id, nombre, descripcion, estado, created_at')
+          .inFilter('id', organizacionIds);
+      for (final organizacion in List<Map<String, dynamic>>.from(
+        respuestaOrganizaciones,
+      )) {
+        organizacionesPorId[organizacion['id'].toString()] = organizacion;
+      }
+    }
 
     final membresiaIds = registros.map((m) => m['id'].toString()).toList();
     final cargos = membresiaIds.isEmpty
@@ -482,9 +498,14 @@ class _HomeScreenState extends State<HomeScreen> {
           );
 
     final organizaciones = registros
-        .where((m) => m['organizaciones'] != null)
+        .where(
+          (m) =>
+              organizacionesPorId.containsKey(m['organizacion_id'].toString()),
+        )
         .map((m) {
-          final org = Map<String, dynamic>.from(m['organizaciones'] as Map);
+          final org = Map<String, dynamic>.from(
+            organizacionesPorId[m['organizacion_id'].toString()]!,
+          );
           org['mi_rol'] = m['rol'];
           final coincidencias = cargos
               .where(

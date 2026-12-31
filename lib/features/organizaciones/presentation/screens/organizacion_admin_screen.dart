@@ -23,7 +23,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
   bool puedeAdministrarDirectiva = false;
   bool puedeVerResumenTesoreria = false;
   bool puedeVerSecretaria = false;
-  bool puedeVerTareas = false;
   List<Map<String, dynamic>> misCarteras = [];
   Map<String, Map<String, dynamic>> carterasPorAreaServicio = {};
 
@@ -79,10 +78,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
             },
           ),
         supabase.rpc(
-          'coral_puede_ver_tareas',
-          params: {'p_organizacion_id': widget.organizacionId},
-        ),
-        supabase.rpc(
           'coral_puede_ver_resumen_tesoreria',
           params: {'p_organizacion_id': widget.organizacionId},
         ),
@@ -125,8 +120,7 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
       }
       final carterasPersonales = carterasUsuario;
 
-      final puedeVerTareas = carga[6] as bool;
-      final puedeVerTesoreria = carga[7] as bool;
+      final puedeVerTesoreria = carga[6] as bool;
       final permisosAsignados = <String>{};
       if (esAdminOrganizacion) {
         for (var i = 0; i < modulos.length; i++) {
@@ -152,7 +146,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
         puedeAdministrarDirectiva = esAdminOrganizacion;
         puedeVerResumenTesoreria = puedeVerTesoreria;
         this.puedeVerSecretaria = puedeVerSecretaria;
-        this.puedeVerTareas = puedeVerTareas;
         misCarteras = carterasPersonales;
         carterasPorAreaServicio = carterasPorArea;
         cargando = false;
@@ -575,21 +568,6 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _abrirSecretaria,
-                ),
-              ),
-
-            if (puedeVerTareas)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.task_alt_outlined),
-                  title: const Text('Tareas pendientes'),
-                  subtitle: const Text(
-                    'Consulta las tareas de la directiva y sus encargados.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push(
-                    '/organizacion/${widget.organizacionId}/secretaria/tareas',
-                  ),
                 ),
               ),
 

@@ -36,6 +36,7 @@ import '../../features/organizaciones/presentation/screens/logistica_screen.dart
 import '../../features/organizaciones/presentation/screens/logistica_solicitud_screen.dart';
 import '../../features/organizaciones/presentation/screens/tesoreria_anticipo_screen.dart';
 import '../../features/organizaciones/presentation/screens/decoracion_solicitudes_screen.dart';
+import '../../features/organizaciones/presentation/screens/redes_sociales_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/inicio',
@@ -141,8 +142,9 @@ final appRouter = GoRouter(
       path: '/organizacion/:id/cultos-familiares',
       builder: (context, state) => CultosFamiliaresScreen(
         organizacionId: state.pathParameters['id']!,
-        modoEncargado:
-            state.uri.queryParameters['modo'] == 'encargado',
+        modoEncargado: state.uri.queryParameters['modo'] == 'encargado',
+        modoAireLibre: state.uri.queryParameters['modo'] == 'aire-libre',
+        eventoIdInicial: state.uri.queryParameters['evento'],
       ),
     ),
     GoRoute(
@@ -157,6 +159,13 @@ final appRouter = GoRouter(
       builder: (context, state) => DecoracionSolicitudesScreen(
         organizacionId: state.pathParameters['id']!,
         cargoId: state.uri.queryParameters['cargo'],
+      ),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/redes-sociales',
+      builder: (context, state) => RedesSocialesScreen(
+        organizacionId: state.pathParameters['id']!,
+        cargoId: state.uri.queryParameters['cargo']!,
       ),
     ),
     GoRoute(

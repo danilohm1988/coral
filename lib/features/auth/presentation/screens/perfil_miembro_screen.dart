@@ -29,6 +29,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
   DateTime? _asisteDesde;
   DateTime? _bautizadoDesde;
   String? _distancia;
+  String? _genero;
   bool? _bautizado;
   XFile? _fotoNueva;
   Uint8List? _fotoBytes;
@@ -97,6 +98,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
         _asisteDesde = _fecha(perfil['asiste_desde']);
         _bautizadoDesde = _fecha(perfil['bautizado_desde']);
         _distancia = perfil['distancia_iglesia']?.toString();
+        _genero = perfil['genero']?.toString();
         _bautizado = perfil['bautizado'] as bool?;
         _fotoPath = perfil['foto_path']?.toString();
         if (_fotoPath != null && _fotoPath!.isNotEmpty) {
@@ -228,6 +230,7 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
         'direccion': _direccion.text.trim(),
         'barrio': _barrio.text.trim(),
         'distancia_iglesia': _distancia,
+        'genero': _genero,
         'contacto_emergencia_nombre': _emergenciaNombre.text.trim(),
         'contacto_emergencia_parentesco': _emergenciaParentesco.text.trim(),
         'contacto_emergencia_telefono': _emergenciaTelefono.text.trim(),
@@ -410,6 +413,23 @@ class _PerfilMiembroScreenState extends State<PerfilMiembroScreen> {
                     validator: (value) => value == null
                         ? 'Selecciona una opción.'
                         : null,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _genero,
+                    decoration: const InputDecoration(
+                      labelText: 'Género (opcional)',
+                      helperText:
+                          'Se usa para formar equipos equilibrados de evangelismo.',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'hombre', child: Text('Hombre')),
+                      DropdownMenuItem(value: 'mujer', child: Text('Mujer')),
+                    ],
+                    onChanged: _guardando
+                        ? null
+                        : (value) => setState(() => _genero = value),
                   ),
                 ]),
                 _seccion('Contacto de emergencia', [

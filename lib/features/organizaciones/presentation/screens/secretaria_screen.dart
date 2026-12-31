@@ -38,6 +38,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   List<Map<String, dynamic>> _historial = [];
   List<Map<String, dynamic>> _directiva = [];
   List<Map<String, dynamic>> _informesCargos = [];
+  List<Map<String, dynamic>> _informesMensuales = [];
   List<Map<String, dynamic>> _asistencias = [];
   List<Map<String, dynamic>> _firmas = [];
 
@@ -52,6 +53,11 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
     if (date == null) return 'Sin fecha';
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
+
+  String _nombreMes(int mes) => const [
+    '', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+  ][mes];
 
   TimeOfDay? _hora(Object? value) {
     final partes = value?.toString().split(':') ?? const <String>[];
@@ -79,6 +85,25 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       cargo['miembro_id'] != null &&
       !recibidos.contains(cargo['cargo_id'].toString())
     ).toList();
+  }
+
+  List<Map<String, dynamic>> _informesParaActa(Map<String, dynamic> acta) {
+    final fecha = DateTime.tryParse(acta['fecha_reunion']?.toString() ?? '');
+    final informesVinculados = _informesCargos
+        .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
+        .toList();
+    if (fecha == null) return informesVinculados;
+    final idsExistentes = informesVinculados
+        .map((fila) => fila['cargo_id'].toString())
+        .toSet();
+    final delMes = _informesMensuales.where((fila) {
+      final periodo = DateTime.tryParse(fila['periodo_mes']?.toString() ?? '');
+      return periodo != null &&
+          periodo.year == fecha.year &&
+          periodo.month == fecha.month &&
+          !idsExistentes.contains(fila['cargo_id'].toString());
+    });
+    return [...informesVinculados, ...delMes];
   }
 
   Future<void> _cargar() async {
@@ -133,6 +158,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       var adjuntos = <Map<String, dynamic>>[];
       var historial = <Map<String, dynamic>>[];
       var informesCargos = <Map<String, dynamic>>[];
+      var informesMensuales = <Map<String, dynamic>>[];
       var asistencias = <Map<String, dynamic>>[];
       var firmas = <Map<String, dynamic>>[];
       if (ids.isNotEmpty) {
@@ -185,6 +211,15 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
         );
         firmas = List<Map<String, dynamic>>.from(consultasActas[5] as List);
       }
+      final informesMensualesRows = await _db
+          .from('organizacion_informes_mensuales_cargos')
+          .select(
+            'id, periodo_mes, cargo_id, miembro_id, cargo_nombre, responsable_nombre, contenido, enviado_en',
+          )
+          .eq('organizacion_id', widget.organizacionId)
+          .order('periodo_mes', ascending: false)
+          .order('enviado_en', ascending: false);
+      informesMensuales = List<Map<String, dynamic>>.from(informesMensualesRows);
       if (!mounted) return;
       setState(() {
         _actas = actas;
@@ -192,6 +227,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
         _adjuntos = adjuntos;
         _historial = historial;
         _informesCargos = informesCargos;
+        _informesMensuales = informesMensuales;
         _asistencias = asistencias;
         _firmas = firmas;
         _directiva = directiva;
@@ -976,9 +1012,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
   }
 
   Future<void> _aprobar(Map<String, dynamic> acta) async {
-    final informes = _informesCargos
-        .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
-        .toList();
+    final informes = _informesParaActa(acta);
     final pendientes = _informesPendientes(informes);
     final confirmar = await showDialog<bool>(
       context: context,
@@ -1170,9 +1204,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
       final acuerdos = _acuerdos
           .where((a) => a['acta_id'].toString() == acta['id'].toString())
           .toList();
-      final informes = _informesCargos
-          .where((i) => i['acta_id'].toString() == acta['id'].toString())
-          .toList();
+      final informes = _informesParaActa(acta);
       final pendientes = _informesPendientes(informes);
       final asistencias = _asistencias
           .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
@@ -1403,8 +1435,44 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                 leading: const Icon(Icons.archive_outlined),
                 title: Text('${_actas.length} actas archivadas o en borrador'),
                 subtitle: const Text(
-                  'Registra reuniones, tareas pendientes y documentos de respaldo.',
+                  'Registra reuniones, acuerdos y documentos de respaldo.',
                 ),
+              ),
+            ),
+            Card(
+              child: ExpansionTile(
+                leading: const Icon(Icons.mark_email_unread_outlined),
+                title: Text('Informes mensuales recibidos (${_informesMensuales.length})'),
+                subtitle: const Text(
+                  'Los cargos los envían directamente; no necesitan una reunión programada.',
+                ),
+                children: _informesMensuales.isEmpty
+                    ? const [
+                        ListTile(
+                          title: Text('Todavía no se recibieron informes mensuales.'),
+                        ),
+                      ]
+                    : _informesMensuales.map((informe) {
+                        final periodo = DateTime.tryParse(
+                          informe['periodo_mes']?.toString() ?? '',
+                        );
+                        final mes = periodo == null
+                            ? 'Mes sin especificar'
+                            : '${_nombreMes(periodo.month)} ${periodo.year}';
+                        return ExpansionTile(
+                          title: Text('${informe['cargo_nombre']} · $mes'),
+                          subtitle: Text(
+                            'Responsable: ${informe['responsable_nombre']} · Enviado ${_fecha(informe['enviado_en'])}',
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                          children: [
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(informe['contenido'].toString()),
+                            ),
+                          ],
+                        );
+                      }).toList(),
               ),
             ),
             Card(
@@ -1412,7 +1480,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                 leading: const Icon(Icons.checklist_outlined),
                 title: const Text('Tareas pendientes'),
                 subtitle: const Text(
-                  'Asigna responsables, fechas límite y da seguimiento a cada compromiso.',
+                  'Asigna responsables y da seguimiento a los acuerdos de las reuniones.',
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios, size: 18),
                 onTap: () => context.push(
@@ -1445,9 +1513,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                     (h) => h['acta_id'].toString() == acta['id'].toString(),
                   )
                   .toList();
-              final informes = _informesCargos
-                  .where((i) => i['acta_id'].toString() == acta['id'].toString())
-                  .toList();
+              final informes = _informesParaActa(acta);
               final actaAsistencias = _asistencias
                   .where((fila) => fila['acta_id'].toString() == acta['id'].toString())
                   .toList();
@@ -1582,7 +1648,7 @@ class _SecretariaScreenState extends State<SecretariaScreen> {
                     if (informes.isEmpty)
                       const ListTile(
                         dense: true,
-                        title: Text('Todavía no hay informes enviados para esta reunión.'),
+                        title: Text('Todavía no hay informes enviados para el mes de esta reunión.'),
                       ),
                     ...informes.map(
                       (informe) => ExpansionTile(

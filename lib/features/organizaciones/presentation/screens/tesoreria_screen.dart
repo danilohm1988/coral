@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -2025,114 +2024,35 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
 
   Future<void> _enviarInformeSecretaria() async {
     final hoy = DateTime.now();
-    final periodo = await showDateRangePicker(
+    final fechaElegida = await showDatePicker(
       context: context,
       firstDate: DateTime(2000),
       lastDate: hoy,
-      initialDateRange: DateTimeRange(
-        start: DateTime(hoy.year, hoy.month, 1),
-        end: DateTime(hoy.year, hoy.month, hoy.day),
-      ),
-      helpText: 'Selecciona el período del informe para el acta',
-      saveText: 'Continuar',
+      initialDate: hoy,
+      helpText: 'Selecciona el mes del informe económico',
+      fieldLabelText: 'Mes del informe',
     );
-    if (periodo == null) return;
+    if (fechaElegida == null) return;
     if (!mounted) return;
     if (_cargoId == null || _miembroId == null || _cargoNombre == null) {
       _mensaje('Este usuario no tiene un cargo de la directiva asignado.');
       return;
     }
-    List<Map<String, dynamic>> actas;
+    final inicio = DateTime(fechaElegida.year, fechaElegida.month, 1);
+    final fin = DateTime(fechaElegida.year, fechaElegida.month + 1, 0);
+    Map<String, dynamic>? existente;
     try {
-      actas = List<Map<String, dynamic>>.from(
-        await _db
-            .from('organizacion_actas')
-            .select('id, titulo, fecha_reunion')
-            .eq('organizacion_id', widget.organizacionId)
-            .eq('estado', 'borrador')
-            .gte(
-              'fecha_reunion',
-              DateTime.now().toIso8601String().substring(0, 10),
-            )
-            .order('fecha_reunion', ascending: false),
-      );
-    } catch (e) {
-      _mensaje('No se pudieron consultar las reuniones abiertas: $e');
-      return;
-    }
-    if (!mounted) return;
-    if (actas.isEmpty) {
-      _mensaje(
-        'Secretaría debe crear el acta mensual en borrador antes de recibir este informe.',
-      );
-      return;
-    }
-    String? actaId;
-    if (actas.length == 1) {
-      actaId = actas.single['id'].toString();
-    } else {
-      actaId = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) {
-          var seleccion = actas.first['id'].toString();
-          return StatefulBuilder(
-            builder: (context, refresh) => AlertDialog(
-              title: const Text('Enviar informe a Secretaría'),
-              content: DropdownButtonFormField<String>(
-                initialValue: seleccion,
-                decoration: const InputDecoration(labelText: 'Reunión mensual'),
-                items: actas
-                    .map(
-                      (acta) => DropdownMenuItem<String>(
-                        value: acta['id'].toString(),
-                        child: Text(
-                          '${acta['titulo']} · ${_fecha(acta['fecha_reunion'])}',
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) =>
-                    refresh(() => seleccion = value ?? seleccion),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancelar'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, seleccion),
-                  child: const Text('Continuar'),
-                ),
-              ],
-            ),
-          );
-        },
-      );
-    }
-    if (actaId == null) return;
-    Map<String, dynamic>? repetido;
-    try {
-      repetido = await _db
-          .from('organizacion_acta_informes_cargos')
+      existente = await _db
+          .from('organizacion_informes_mensuales_cargos')
           .select('id')
-          .eq('acta_id', actaId)
+          .eq('organizacion_id', widget.organizacionId)
+          .eq('periodo_mes', inicio.toIso8601String().substring(0, 10))
           .eq('cargo_id', _cargoId!)
           .maybeSingle();
     } catch (e) {
-      _mensaje('No se pudo verificar si ya se envió el informe: $e');
+      _mensaje('No se pudo revisar el informe mensual: $e');
       return;
     }
-    if (repetido != null) {
-      _mensaje('El informe de $_cargoNombre ya fue enviado para esta reunión.');
-      return;
-    }
-
-    final inicio = DateTime(
-      periodo.start.year,
-      periodo.start.month,
-      periodo.start.day,
-    );
-    final fin = DateTime(periodo.end.year, periodo.end.month, periodo.end.day);
     final movimientos = _movimientos.where((m) {
       final fecha = DateTime.tryParse(m['fecha']?.toString() ?? '');
       return fecha != null && !fecha.isBefore(inicio) && !fecha.isAfter(fin);
@@ -2197,17 +2117,30 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
         final nombre = perfil?['nombre_completo']?.toString().trim();
         if (nombre?.isNotEmpty == true) responsableNombre = nombre!;
       } catch (_) {}
-      await _db.from('organizacion_acta_informes_cargos').insert({
-        'organizacion_id': widget.organizacionId,
-        'acta_id': actaId,
-        'cargo_id': _cargoId,
-        'miembro_id': _miembroId,
-        'cargo_nombre': _cargoNombre,
-        'responsable_nombre': responsableNombre,
-        'contenido': contenido,
-        'enviado_por': uid,
-      });
-      _mensaje('Informe enviado a Secretaría. No se descargó ningún archivo.');
+      if (existente == null) {
+        await _db.from('organizacion_informes_mensuales_cargos').insert({
+          'organizacion_id': widget.organizacionId,
+          'periodo_mes': inicio.toIso8601String().substring(0, 10),
+          'cargo_id': _cargoId,
+          'miembro_id': _miembroId,
+          'cargo_nombre': _cargoNombre,
+          'responsable_nombre': responsableNombre,
+          'contenido': contenido,
+          'enviado_por': uid,
+        });
+      } else {
+        await _db
+            .from('organizacion_informes_mensuales_cargos')
+            .update({
+              'contenido': contenido,
+              'responsable_nombre': responsableNombre,
+              'enviado_en': DateTime.now().toIso8601String(),
+            })
+            .eq('id', existente['id'].toString());
+      }
+      _mensaje(existente == null
+          ? 'Informe mensual enviado a Secretaría.'
+          : 'Informe mensual actualizado. Secretaría verá la nueva versión.');
     } catch (e) {
       _mensaje('No se pudo enviar el informe a Secretaría: $e');
     } finally {
@@ -2644,20 +2577,6 @@ class _TesoreriaScreenState extends State<TesoreriaScreen> {
                       title: Text('Resumen de actividades'),
                       subtitle: Text(
                         'Aquí puedes consultar el nombre, la fecha, la ganancia neta y el saldo de caja.',
-                      ),
-                    ),
-                  ),
-                if (_puedeVerDetalle)
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.task_alt_outlined),
-                      title: const Text('Tareas pendientes'),
-                      subtitle: const Text(
-                        'Consulta las tareas compartidas para Tesorería y la directiva.',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push(
-                        '/organizacion/${widget.organizacionId}/secretaria/tareas',
                       ),
                     ),
                   ),
