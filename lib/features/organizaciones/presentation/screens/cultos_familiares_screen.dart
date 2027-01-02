@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -508,153 +509,26 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
 
   Future<void> _solicitarCulto() async {
     if (_miembroId == null || _guardando) return;
-    final ubicacion = TextEditingController();
-    final enlaceMapa = TextEditingController();
-    final lineas = TextEditingController();
-    final mensaje = TextEditingController();
-    var fechaSolicitada = DateTime.now().add(const Duration(days: 7));
-    final enviar = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refrescar) => AlertDialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 18,
-          ),
-          title: const Text('Solicitar culto familiar'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.person_outline),
-                    title: Text(_nombreMiembro(_miembroId)),
-                    subtitle: Text(
-                      _db.auth.currentUser?.email ??
-                          'Correo de la cuenta no disponible',
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.event_outlined),
-                    title: const Text('Fecha propuesta'),
-                    subtitle: Text(
-                      '${fechaSolicitada.day.toString().padLeft(2, '0')}/${fechaSolicitada.month.toString().padLeft(2, '0')}/${fechaSolicitada.year}',
-                    ),
-                    trailing: const Icon(Icons.edit_calendar_outlined),
-                    onTap: () async {
-                      final elegida = await showDatePicker(
-                        context: context,
-                        initialDate: fechaSolicitada,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime(2100),
-                      );
-                      if (elegida != null && context.mounted) {
-                        refrescar(() => fechaSolicitada = elegida);
-                      }
-                    },
-                  ),
-                  TextField(
-                    controller: ubicacion,
-                    maxLength: 500,
-                    onChanged: (_) => refrescar(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Dirección de la casa',
-                      hintText: 'Zona, calle, número o referencia',
-                      prefixIcon: Icon(Icons.location_on_outlined),
-                    ),
-                  ),
-                  TextField(
-                    controller: enlaceMapa,
-                    keyboardType: TextInputType.url,
-                    decoration: InputDecoration(
-                      labelText: 'Enlace de Google Maps (opcional)',
-                      hintText: 'Pega aquí el enlace compartido de Maps',
-                      prefixIcon: const Icon(Icons.map_outlined),
-                      suffixIcon: IconButton(
-                        tooltip: 'Buscar dirección en Google Maps',
-                        onPressed: () {
-                          final direccion = ubicacion.text.trim();
-                          if (direccion.isEmpty &&
-                              enlaceMapa.text.trim().isEmpty) {
-                            _mensaje(
-                              'Escribe la dirección para abrir Google Maps.',
-                            );
-                            return;
-                          }
-                          _abrirGoogleMaps(direccion, enlaceMapa.text);
-                        },
-                        icon: const Icon(Icons.open_in_new),
-                      ),
-                    ),
-                  ),
-                  TextField(
-                    controller: lineas,
-                    maxLength: 1000,
-                    decoration: const InputDecoration(
-                      labelText: 'Líneas de micro que pasan cerca',
-                      prefixIcon: Icon(Icons.directions_bus_outlined),
-                    ),
-                  ),
-                  TextField(
-                    controller: mensaje,
-                    minLines: 2,
-                    maxLines: 5,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                      labelText: 'Nota adicional (opcional)',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: ubicacion.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(dialogContext, true),
-              child: const Text('Enviar solicitud'),
-            ),
-          ],
+    final datos = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (_) => _SolicitudCultoFamiliarForm(
+          nombreMiembro: _nombreMiembro(_miembroId),
+          correo: _db.auth.currentUser?.email,
+          abrirMaps: _abrirGoogleMaps,
         ),
       ),
     );
-    if (enviar != true || !mounted) {
-      ubicacion.dispose();
-      enlaceMapa.dispose();
-      lineas.dispose();
-      mensaje.dispose();
-      return;
-    }
-    final direccion = ubicacion.text.trim();
-    final mapa = enlaceMapa.text.trim();
-    final micros = lineas.text.trim();
-    final texto = mensaje.text.trim();
-    final fecha = fechaSolicitada;
-    ubicacion.dispose();
-    enlaceMapa.dispose();
-    lineas.dispose();
-    mensaje.dispose();
+    if (datos == null || !mounted) return;
     setState(() => _guardando = true);
     try {
       await _db.from('cultos_familiares_solicitudes').insert({
         'organizacion_id': widget.organizacionId,
         'solicitante_miembro_id': _miembroId,
-        'fecha_solicitada':
-            '${fecha.year.toString().padLeft(4, '0')}-${fecha.month.toString().padLeft(2, '0')}-${fecha.day.toString().padLeft(2, '0')}',
-        'lugar': direccion,
-        'maps_url': mapa,
-        'lineas_micro': micros,
-        'mensaje': texto,
+        'fecha_solicitada': datos['fecha_solicitada'],
+        'lugar': datos['lugar'],
+        'maps_url': datos['maps_url'],
+        'lineas_micro': datos['lineas_micro'],
+        'mensaje': datos['mensaje'],
       });
       await _cargar();
       _mensaje(
@@ -2519,4 +2393,235 @@ class _CultosFamiliaresScreenState extends State<CultosFamiliaresScreen> {
       ],
     ),
   );
+}
+
+class _SolicitudCultoFamiliarForm extends StatefulWidget {
+  const _SolicitudCultoFamiliarForm({
+    required this.nombreMiembro,
+    required this.correo,
+    required this.abrirMaps,
+  });
+
+  final String nombreMiembro;
+  final String? correo;
+  final Future<void> Function(String ubicacion, [String? enlace]) abrirMaps;
+
+  @override
+  State<_SolicitudCultoFamiliarForm> createState() =>
+      _SolicitudCultoFamiliarFormState();
+}
+
+class _SolicitudCultoFamiliarFormState
+    extends State<_SolicitudCultoFamiliarForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _ubicacion = TextEditingController();
+  final _enlaceMapa = TextEditingController();
+  final _lineas = TextEditingController();
+  final _nota = TextEditingController();
+  DateTime _fecha = DateTime.now().add(const Duration(days: 7));
+  bool _pegandoEnlace = false;
+
+  Future<void> _elegirFecha() async {
+    final elegida = await showDatePicker(
+      context: context,
+      initialDate: _fecha,
+      firstDate: DateTime.now(),
+      lastDate: DateTime(2100),
+    );
+    if (!mounted || elegida == null) return;
+    setState(() => _fecha = elegida);
+  }
+
+  Future<void> _pegarEnlaceMaps() async {
+    setState(() => _pegandoEnlace = true);
+    try {
+      final contenido = await Clipboard.getData(Clipboard.kTextPlain);
+      final texto = contenido?.text?.trim() ?? '';
+      final uri = Uri.tryParse(texto);
+      final host = uri?.host.toLowerCase() ?? '';
+      final esMaps = host == 'maps.app.goo.gl' ||
+          host == 'goo.gl' ||
+          host == 'google.com' ||
+          host.endsWith('.google.com');
+      if (uri == null || uri.scheme != 'https' || !esMaps) {
+        _mostrarMensaje(
+          'No encontré un enlace de Google Maps. En Maps, pulsa Compartir y luego Copiar vínculo.',
+        );
+        return;
+      }
+      _enlaceMapa.text = texto;
+      final direccionCompartida = uri.queryParameters['q'] ??
+          uri.queryParameters['query'] ??
+          _nombreDesdeRuta(uri.path);
+      if (_ubicacion.text.trim().isEmpty && direccionCompartida.isNotEmpty) {
+        _ubicacion.text = direccionCompartida;
+      }
+      _mostrarMensaje('Enlace de Google Maps agregado a la solicitud.');
+    } finally {
+      if (mounted) setState(() => _pegandoEnlace = false);
+    }
+  }
+
+  String _nombreDesdeRuta(String ruta) {
+    final partes = ruta.split('/');
+    final indice = partes.indexWhere((parte) => parte == 'place');
+    if (indice < 0 || indice + 1 >= partes.length) return '';
+    return Uri.decodeComponent(partes[indice + 1]).replaceAll('+', ' ');
+  }
+
+  void _mostrarMensaje(String texto) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
+  }
+
+  void _enviar() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.of(context).pop(<String, dynamic>{
+      'fecha_solicitada':
+          '${_fecha.year.toString().padLeft(4, '0')}-${_fecha.month.toString().padLeft(2, '0')}-${_fecha.day.toString().padLeft(2, '0')}',
+      'lugar': _ubicacion.text.trim(),
+      'maps_url': _enlaceMapa.text.trim(),
+      'lineas_micro': _lineas.text.trim(),
+      'mensaje': _nota.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Solicitar culto familiar'),
+        leading: IconButton(
+          tooltip: 'Cancelar',
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close),
+        ),
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.person_outline),
+                  title: Text(widget.nombreMiembro),
+                  subtitle: Text(
+                    widget.correo ?? 'Correo de la cuenta no disponible',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_outlined),
+                  title: const Text('Fecha propuesta'),
+                  subtitle: Text(
+                    '${_fecha.day.toString().padLeft(2, '0')}/${_fecha.month.toString().padLeft(2, '0')}/${_fecha.year}',
+                  ),
+                  trailing: const Icon(Icons.edit_calendar_outlined),
+                  onTap: _elegirFecha,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _ubicacion,
+                  maxLength: 500,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Dirección de la casa',
+                    hintText: 'Zona, calle, número o referencia',
+                    prefixIcon: Icon(Icons.location_on_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Escribe la dirección o una referencia de la casa.'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => widget.abrirMaps(
+                    _ubicacion.text.trim(),
+                    _enlaceMapa.text.trim(),
+                  ),
+                  icon: const Icon(Icons.map_outlined),
+                  label: const Text('Abrir Google Maps para buscar la casa'),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 8),
+                  child: Text(
+                    'En Google Maps, busca la casa y usa Compartir > Copiar vínculo. Vuelve a Coral y pega el vínculo aquí.',
+                  ),
+                ),
+                TextFormField(
+                  controller: _enlaceMapa,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Enlace de Google Maps (opcional)',
+                    hintText: 'Pega el vínculo compartido desde Maps',
+                    prefixIcon: Icon(Icons.link_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _pegandoEnlace ? null : _pegarEnlaceMaps,
+                    icon: _pegandoEnlace
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.content_paste_outlined),
+                    label: const Text('Pegar enlace copiado de Google Maps'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _lineas,
+                  maxLength: 1000,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Líneas de micro que pasan cerca',
+                    prefixIcon: Icon(Icons.directions_bus_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _nota,
+                  minLines: 2,
+                  maxLines: 5,
+                  maxLength: 2000,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Nota adicional (opcional)',
+                    alignLabelWithHint: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _enviar,
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Enviar solicitud'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ubicacion.dispose();
+    _enlaceMapa.dispose();
+    _lineas.dispose();
+    _nota.dispose();
+    super.dispose();
+  }
 }

@@ -37,6 +37,7 @@ import '../../features/organizaciones/presentation/screens/logistica_solicitud_s
 import '../../features/organizaciones/presentation/screens/tesoreria_anticipo_screen.dart';
 import '../../features/organizaciones/presentation/screens/decoracion_solicitudes_screen.dart';
 import '../../features/organizaciones/presentation/screens/redes_sociales_screen.dart';
+import '../../features/organizaciones/presentation/screens/discipulado_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/inicio',
@@ -125,6 +126,14 @@ final appRouter = GoRouter(
       path: '/organizacion/:id/secretaria',
       builder: (context, state) =>
           SecretariaScreen(organizacionId: state.pathParameters['id']!),
+    ),
+    GoRoute(
+      path: '/organizacion/:id/discipulado',
+      builder: (context, state) => DiscipuladoScreen(
+        organizacionId: state.pathParameters['id']!,
+        modoEncargado:
+            state.uri.queryParameters['modo'] == 'encargado',
+      ),
     ),
     GoRoute(
       path: '/organizacion/:id/secretaria/tareas',

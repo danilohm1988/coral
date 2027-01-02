@@ -420,6 +420,20 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                 onTap: _abrirCultosFamiliares,
               ),
             ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.menu_book_outlined),
+                title: const Text('Curso de Discipulado'),
+                subtitle: const Text(
+                  'Ver los materiales y el seguimiento del grupo en que participas.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push(
+                  '/organizacion/${widget.organizacionId}/discipulado',
+                ),
+              ),
+            ),
             if (puedeVerResumenTesoreria || puedeAdministrarDirectiva)
               Card(
                 child: ListTile(
@@ -466,6 +480,11 @@ class _OrganizacionAdminScreenState extends State<OrganizacionAdminScreen> {
                         _abrirTesoreria();
                       } else if (_esCargoSecretaria(nombreCartera)) {
                         _abrirSecretaria();
+                      } else if (_normalizarCargo(nombreCartera) ==
+                          'encargado de discipulado') {
+                        context.push(
+                          '/organizacion/${widget.organizacionId}/cartera/${cartera['id']}',
+                        );
                       } else if (_esCargoDeMusicaOAlabanza(nombreCartera)) {
                         _abrirCoro();
                       } else if (_codigoAreaServicioDeCargo(nombreCartera) !=

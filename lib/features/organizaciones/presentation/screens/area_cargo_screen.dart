@@ -26,6 +26,8 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
   bool _esDecoracionAmbientacion = false;
   bool _esEncargadoCultosFamiliares = false;
   bool _esEncargadoEvangelismo = false;
+  bool _esEncargadoDiscipulado = false;
+  bool _esApoyoDiscipulado = false;
   bool _esRedesSociales = false;
   bool _esApoyoRedesSociales = false;
   bool _esEquipoDecoracion = false;
@@ -85,6 +87,9 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
       final esEncargadoEvangelismo =
           _normalizar(cargo['nombre']?.toString()) ==
           'encargado de evangelismo';
+      final esEncargadoDiscipulado =
+          _normalizar(cargo['nombre']?.toString()) ==
+          'encargado de discipulado';
       final esRedesSociales =
           _normalizar(cargo['nombre']?.toString()) ==
           'encargado de redes sociales';
@@ -121,10 +126,22 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
             .maybeSingle();
         esApoyoRedesSociales = apoyo != null;
       }
+      var esApoyoDiscipulado = false;
+      if (!esTitular && esEncargadoDiscipulado) {
+        final apoyo = await _db
+            .from('organizacion_cargo_apoyos')
+            .select('id')
+            .eq('organizacion_id', widget.organizacionId)
+            .eq('cargo_id', widget.cargoId)
+            .eq('organizacion_miembro_id', miembroId)
+            .maybeSingle();
+        esApoyoDiscipulado = apoyo != null;
+      }
       if (!esTitular &&
           !esApoyoRefrigerio &&
           !esApoyoDecoracion &&
-          !esApoyoRedesSociales) {
+          !esApoyoRedesSociales &&
+          !esApoyoDiscipulado) {
         throw Exception(
           'Esta área solo está disponible para la persona titular asignada.',
         );
@@ -236,6 +253,8 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
         _esDecoracionAmbientacion = esDecoracionAmbientacion;
         _esEncargadoCultosFamiliares = esEncargadoCultosFamiliares;
         _esEncargadoEvangelismo = esEncargadoEvangelismo;
+        _esEncargadoDiscipulado = esEncargadoDiscipulado;
+        _esApoyoDiscipulado = esApoyoDiscipulado;
         _esRedesSociales = esRedesSociales;
         _esApoyoRedesSociales = esApoyoRedesSociales;
         _esEquipoDecoracion = esTitular || esApoyoDecoracion;
@@ -1131,6 +1150,20 @@ class _AreaCargoScreenState extends State<AreaCargoScreen> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push(
                     '/organizacion/${widget.organizacionId}/cultos-familiares?modo=aire-libre',
+                  ),
+                ),
+              ),
+            if ((_esTitular || _esApoyoDiscipulado) && _esEncargadoDiscipulado)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.menu_book_outlined),
+                  title: const Text('Abrir Discipulado'),
+                  subtitle: const Text(
+                    'Administrar materiales, grupos, sesiones y seguimiento.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push(
+                    '/organizacion/${widget.organizacionId}/discipulado?modo=encargado',
                   ),
                 ),
               ),
